@@ -32,18 +32,19 @@ def _output_declarations(document):
     from docling_core.types.doc import SectionHeaderItem, TitleItem
 
     declarations = {}
-    previous = active = None
+    previous = active = output_ref = None
     for item, _ in document.iterate_items():
         if isinstance(item, (SectionHeaderItem, TitleItem)):
-            active = None
+            active = output_ref = None
             if (isinstance(item, SectionHeaderItem) and previous is not None
                     and item.text.strip().rstrip(":").casefold() == "output"
                     and item.parent == previous.parent and item.level == previous.level):
                 active = previous
+                output_ref = item.get_ref()
             previous = item if isinstance(item, SectionHeaderItem) else None
         else:
             previous = None
-            if active is not None and item.parent == active.parent:
+            if active is not None and item.parent in (active.parent, output_ref):
                 declarations[item.self_ref] = active
     return declarations
 

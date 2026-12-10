@@ -34,6 +34,7 @@ def _run_stage(stage, path, **options):
         result.check_returncode()
         if stage == "scan_detection":
             return json.loads(result_file.read_text(encoding="utf-8"))
+        os.replace(request.with_name("figures.json"), path)
 
 
 def detect_scan_type(path, **options):
@@ -59,7 +60,6 @@ def main(request_file):
         staged = request_file.with_name("figures.json")
         shutil.copyfile(path, staged)
         _pass3a_annotate_rois(staged)
-        os.replace(staged, path)
     else:
         raise ValueError(f"Unknown stage {request['stage']!r}")
 

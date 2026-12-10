@@ -65,13 +65,13 @@ def corpus(tmp_path, monkeypatch):
             f"@article{{first, title={{{first}}}, file={{{first_file}}}, year={{2001}}}}\n"
             f"@article{{second, title={{{second}}}, file={{Second2002.pdf}}, year={{2002}}}}\n")
 
-    def run(*extra, destination=output, grobid=False, annotations=False):
+    def run(*extra, destination=output, grobid=False, annotations=False, expected_exit=0):
         monkeypatch.setattr("sys.argv", ["extract", str(source), str(destination),
                                        "--resume", *([] if grobid else ["--no-grobid"]),
                                        *([] if annotations else ["--no-taxa"]),
                                        "--config", str(config), "--bib", str(bib), *extra])
         result = main.main()
-        assert result in (None, 0)
+        assert (result or 0) == expected_exit
         return destination
 
     def hd(name="First2001.pdf", destination=output):
@@ -203,3 +203,51 @@ def test_production_fingerprint_calls_cannot_omit_metadata():
         assert calls
         for call in calls:
             assert "metadata_fingerprint" in {kw.arg for kw in call.keywords}
+
+
+def test_ocr_failure_retries_one_paper_through_normal_batch_entry(corpus, monkeypatch):
+    import subprocess
+    import fitz
+    from pipeline import native_text_recovery, scan, source_spacing_recovery
+
+    for path in corpus.source.glob("*.pdf"):
+        with fitz.open() as pdf:
+            pdf.new_page()
+            pdf.set_metadata({"title": path.stem})
+            pdf.save(path)
+    monkeypatch.setattr(runner, "detect_scan_type", lambda *args, **kwargs: {
+        "needs_ocr": True, "ocr_mode": "force_ocr", "ocrlang_honored": True,
+        "tesseract_packs": ["eng"]})
+    monkeypatch.setattr(runner, "prepare_pdf", scan.prepare_pdf)
+    monkeypatch.setattr(native_text_recovery, "inspect_native_text_regions",
+                        lambda *args: {"candidate_count": 0})
+    monkeypatch.setattr(source_spacing_recovery, "inspect_source_spacing",
+                        lambda *args: {"candidate_count": 0, "unresolved": []})
+    monkeypatch.setattr(scan, "_report_ocr_page_loss", lambda *args: {})
+    installed = shutil.which
+    monkeypatch.setattr(scan.shutil, "which",
+                        lambda name: "/mock/ocrmypdf" if name == "ocrmypdf" else installed(name))
+    calls = []
+
+    def fake_ocr(cmd, timeout):
+        name = Path(cmd[-2]).name
+        calls.append(name)
+        if name == "First2001.pdf" and calls.count(name) == 1:
+            return subprocess.CompletedProcess(cmd, 4, "", "invalid generated PDF")
+        shutil.copyfile(cmd[-2], cmd[-1])
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(scan, "_run_ocr", fake_ocr)
+    corpus.run(expected_exit=1)
+    first, second = corpus.hd(), corpus.hd("Second2002.pdf")
+    summary = json.loads((first / "summary.json").read_text())["processing_summary"]
+    assert summary["stage_failures"][0]["stage"] == "pdf_preparation"
+    assert not (first / "chunks.json").exists()
+    healthy = (second / "pipeline_state.json").read_bytes()
+    assert (second / "chunks.json").exists()
+    corpus.run()
+    assert (first / "chunks.json").is_file()
+    assert (second / "pipeline_state.json").read_bytes() == healthy
+    assert sorted(calls) == ["First2001.pdf", "First2001.pdf", "Second2002.pdf"]
+    corpus.run()
+    assert len(calls) == 3

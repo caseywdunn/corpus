@@ -11,7 +11,7 @@ MAX_NESTED_RECORDS = 6
 MAX_FIELDS = 16
 MAX_DEPTH = 4
 MAX_NODES = 128
-_CONTEXT_LISTS = ("source_items", "text_integrity", "tables", "key_branches")
+_CONTEXT_LISTS = ("source_items", "text_integrity", "tables", "key_branches", "ambiguous_figure_refs")
 _PROSE = {"original", "replacement", "before", "after", "text", "source_text",
           "original_lead", "original_destination", "heading", "caption",
           "original_native_token", "decoded_hint", "original_tokens"}

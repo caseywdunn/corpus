@@ -1084,6 +1084,9 @@ def _substantial_picture_owns_candidate(
         if _bbox_area(bbox) < current_area * _CROSS_PAGE_OWNER_MIN_AREA_RATIO:
             continue
         distance = _caption_vertical_gap(bbox, candidate_bbox)
+        if distance < _HEURISTIC_OVERRIDE_MARGIN_PTS:
+            # No competing caption can improve this gap by the required margin.
+            return True
         if distance <= _CROSS_PAGE_OWNER_MAX_GAP_PTS:
             # A page can begin with the previous image's caption and then
             # contain a separately captioned image. The local image must not
@@ -1093,9 +1096,10 @@ def _substantial_picture_owns_candidate(
             owns_other_caption = False
             for item in getattr(document, "texts", None) or []:
                 for text, other_bbox, other_page in _text_fragments(item):
+                    if other_page != page:
+                        continue
                     number = parse_figure_number(text)
-                    if (other_page != page or not number
-                            or number == candidate_number
+                    if (not number or number == candidate_number
                             or _horizontal_overlap(bbox, other_bbox) <= 0):
                         continue
                     other_distance = _caption_vertical_gap(bbox, other_bbox)
@@ -3519,6 +3523,7 @@ def link_chunks_to_figures(
         pages = {item["page"] for item in chunk.get("source_items") or []
                  if isinstance(item.get("page"), int)}
         linked = set()
+        unresolved = {}
         for mention in _FIGURE_REF_RE.finditer(chunk.get("text") or ""):
             numbers = _reference_figure_numbers(
                 mention.group(1), known, plural=bool(_PLURAL_FIGURE_REF_RE.match(mention.group())))
@@ -3532,11 +3537,14 @@ def link_chunks_to_figures(
                     nearby = {p for p in candidate_pages if p is not None
                               and any(abs(p - source) <= 1 for source in pages)}
                     if len(nearby) != 1 or None in candidate_pages:
-                        chunk.setdefault("ambiguous_figure_refs", {})[number] = [
-                            fig["figure_id"] for fig in candidates]
+                        unresolved[number] = len(candidates)
                         continue
                     candidates = [fig for fig in candidates if fig.get("page") in nearby]
                 linked.update(fig["figure_id"] for fig in candidates)
+        if unresolved:
+            chunk["ambiguous_figure_refs"] = [
+                {"figure_number": number, "candidate_count": count}
+                for number, count in unresolved.items()]
         chunk["figure_refs"] = sorted(linked)
         if chunk.get("chunk_id"):
             for fid in linked:

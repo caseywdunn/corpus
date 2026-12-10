@@ -84,5 +84,7 @@ def test_repeated_numbers_need_a_unique_local_page():
                for fid, page in (("A", 2), ("B1", 21), ("B2", 21))]
     link_chunks_to_figures(chunks, figures)
     assert [c["figure_refs"] for c in chunks] == [["A"], ["B1", "B2"], []]
-    assert chunks[-1]["ambiguous_figure_refs"]["4"] == ["A", "B1", "B2"]
+    from mcpsrv.chunk_context import ContextProjection
+    assert ContextProjection(with_text=False).project(chunks[-1])["ambiguous_figure_refs"] == [
+        {"figure_number": "4", "candidate_count": 3}]
     assert [f["referenced_in_chunks"] for f in figures] == [["2"], ["20"], ["20"]]
