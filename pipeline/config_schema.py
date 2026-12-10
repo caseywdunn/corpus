@@ -382,6 +382,8 @@ class StageTimeoutsConfig(BaseModel):
     # Effective OCR cap is max(ocr, ocr_per_page * pages) — not scaled by
     # pack count, since ocr_per_page is already the worst-case (7-pack)
     # rate. See pipeline/scan.py `_ocr_timeout_for`.
+    scan_detection: int = Field(default=600, gt=0)
+    figure_pass3a_rois: int = Field(default=1800, gt=0)
     ocr: int = Field(default=1800, gt=0)
     ocr_per_page: int = Field(default=30, gt=0)
     grobid: int = Field(default=300, gt=0)

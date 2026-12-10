@@ -20,7 +20,7 @@ from docling_core.transforms.serializer.markdown import MarkdownDocSerializer
 from docling_core.types.doc import TableItem
 from docling_core.types.doc.common.meta import BaseMeta, FloatingMeta
 
-TABLE_STRUCTURE_POLICY = "logical-cells-key-destinations-source-spaces-v2"
+TABLE_STRUCTURE_POLICY = "logical-cells-key-destinations-footnotes-v3"
 _LONG_RUN = re.compile(r"[^\W\d_]{20,}", re.UNICODE)
 _LEADERS = re.compile(r"(?:\.\s*){3,}")
 
@@ -171,6 +171,9 @@ class SourceTableSerializer(BaseTableSerializer):
             if rows:
                 parts.append(create_ser_result(
                     text="\n".join(text for _, text, _ in rows), span_source=item))
+            notes = doc_serializer.serialize_footnotes(item=item, **kwargs)
+            if notes.text:
+                parts.append(notes)
         return create_ser_result(text="\n\n".join(p.text for p in parts), span_source=parts)
 
     def get_header_and_body_lines(self, *, table_text, **kwargs):
@@ -218,6 +221,9 @@ class SourceMarkdownTableSerializer(SourceTableSerializer):
                 lines.append("<tr>" + "".join(values) + "</tr>")
             lines.append("</table>")
             parts.append(create_ser_result(text="\n".join(lines), span_source=item))
+            notes = doc_serializer.serialize_footnotes(item=item, **kwargs)
+            if notes.text:
+                parts.append(notes)
         return create_ser_result(text="\n\n".join(p.text for p in parts), span_source=parts)
 
 

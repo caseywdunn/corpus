@@ -516,3 +516,39 @@ def test_key_binding_and_raw_observations_survive_save_reload(monkeypatch, tmp_p
     assert len([t for t in restored.texts if getattr(t.meta, "corpus__key_branch", None)]) == 4
     assert len([t for t in restored.texts if getattr(t.meta, "corpus__key_destination", None)]) == 4
     assert "original_destination" not in expected  # metadata never becomes source prose
+
+
+def test_attached_notes_follow_table_in_markdown_and_search_passages():
+    from docling_core.types.doc import DocItemLabel
+    doc = DoclingDocument(name="noted-table")
+    cell = TableCell(text="Observation", start_row_offset_idx=0, end_row_offset_idx=1,
+                     start_col_offset_idx=0, end_col_offset_idx=1)
+    table = doc.add_table(data=TableData(num_rows=1, num_cols=1, table_cells=[cell]))
+    note = doc.add_text(label=DocItemLabel.FOOTNOTE, text="Measurements are in grams.")
+    table.footnotes.append(note.get_ref())
+    assert export_source_markdown(doc).count(note.text) == 1
+    texts = [c.text for c in chunks(doc)]
+    assert any(note.text in t and "Observation" in t for t in texts)
+    assert sum(t.count(note.text) for t in texts) == 1
+
+
+def test_shadowed_model_heading_reaches_searchable_output(monkeypatch, tmp_path):
+    from docling_core.types.doc import DocItemLabel
+    import docling.chunking
+    from pipeline.chunking import chunk_text
+    doc = DoclingDocument(name="models")
+    for unit in ("grams", "seconds"):
+        doc.add_heading(text=f"Model ({unit})", level=1)
+        doc.add_heading(text="Output:", level=1)
+        doc.add_text(label=DocItemLabel.TEXT, text=f"Results for measurement in {unit}.")
+    doc.add_heading(text="Discussion", level=1)
+    doc.add_text(label=DocItemLabel.TEXT, text="Unrelated passage.")
+    doc.save_as_json(tmp_path / "docling_doc.json")
+    monkeypatch.setattr(docling.chunking, "HybridChunker",
+                        lambda **kw: HybridChunker(tokenizer=WordTokenizer(), **kw))
+    (tmp_path / "text.json").write_text('{"text":"fallback"}')
+    chunk_text(tmp_path / "text.json", chunks_output=tmp_path / "chunks.json")
+    result = json.loads((tmp_path / "chunks.json").read_text())
+    assert [c["text"] for c in result["chunks"]] == [
+        "Model (grams)\nResults for measurement in grams.",
+        "Model (seconds)\nResults for measurement in seconds.", "Unrelated passage."]

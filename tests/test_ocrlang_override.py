@@ -265,11 +265,7 @@ def _capture_ocr_cmd(monkeypatch, tmp_path, detection_result):
 
     def fake_run(cmd, **kw):
         captured["cmd"] = cmd
-        # Write the output path this test asked for. Deriving it from
-        # `cmd[-1]` created a file named after whatever argument happened to
-        # land last — `--jobs 6` put a stray `6` in the repo root, tracked,
-        # for three days.
-        out.write_bytes(src.read_bytes())
+        Path(cmd[-1]).write_bytes(src.read_bytes())
         return _Result()
 
     monkeypatch.setattr(scan.shutil, "which", lambda n: f"/usr/bin/{n}")

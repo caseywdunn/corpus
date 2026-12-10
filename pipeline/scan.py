@@ -21,7 +21,6 @@ from __future__ import annotations
 import logging
 import os
 import re
-import signal
 import shutil
 import subprocess
 import tempfile
@@ -30,6 +29,7 @@ from collections import Counter
 from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 
 from .config import CONFIG
+from .process_group import run_process_group as _run_ocr
 
 logger = logging.getLogger(__name__)
 
@@ -1353,46 +1353,6 @@ def _available_ram_gb() -> Optional[float]:
             limits.append(value)
     return min(limits) if limits else None
 
-
-def _run_ocr(cmd: List[str], timeout: float):
-    """Run ocrmypdf, and take its Tesseract workers down with it (#209).
-
-    ``subprocess.run(..., timeout=)`` kills the direct child only. ocrmypdf's
-    Tesseract workers are *grandchildren*, so on a timeout they were reparented
-    to PID 1 and kept running — holding ~20 GB on the host that reported this,
-    long after the pipeline had given up on the document.
-
-    Running ocrmypdf in its own process group makes the whole tree killable in
-    one call. The cost is that a terminal signal no longer reaches it by
-    itself, so ``KeyboardInterrupt`` is forwarded explicitly; without that,
-    Ctrl-C would leave exactly the orphans this is meant to prevent.
-
-    A ``SIGKILL`` delivered to the pipeline from outside still cannot be
-    handled here — nothing can — but that is now the only path that orphans
-    the tree.
-    """
-    proc = subprocess.Popen(
-        cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-        start_new_session=True,
-    )
-
-    def _kill_tree():
-        try:
-            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
-            pass                          # already gone
-
-    try:
-        stdout, stderr = proc.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        _kill_tree()
-        proc.communicate()                # reap, so no zombie is left behind
-        raise
-    except BaseException:                 # KeyboardInterrupt, SystemExit, ...
-        _kill_tree()
-        proc.communicate()
-        raise
-    return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
 
 
 def _resolve_ocr_jobs() -> Optional[int]:
@@ -3015,6 +2975,14 @@ def _page_ranges(pages: list[int]) -> str:
     )
 
 
+class OCRPreparationError(RuntimeError):
+    def __init__(self, attempts):
+        last = attempts[-1]
+        super().__init__(f"Required OCR exited {last['exit_code']} ({last['mode']}), "
+                         f"see {last['stderr_file']}")
+        self.attempts = attempts
+
+
 def prepare_pdf(
     input_pdf: Path, detection_result: Dict, output_pdf: Path,
 ) -> Dict[str, Any]:
@@ -3038,9 +3006,8 @@ def prepare_pdf(
     carried an ``ocrlang`` override that named an installed pack (#176),
     that list is used verbatim instead.
 
-    On any OCR failure we copy the original PDF through and log the error
-    — downstream stages should still run on the untouched PDF rather than
-    the pipeline aborting.
+    Required OCR must succeed before the prepared PDF is published. Failures
+    propagate to the per-document stage recorder so resume retries them.
 
     Returns the OCR outcome — most importantly ``pages_blanked``, the pages
     the per-page timeout gave up on and left with no text (#254). The caller
@@ -3063,9 +3030,7 @@ def prepare_pdf(
         return native_outcome
 
     if shutil.which("ocrmypdf") is None:
-        logger.warning("ocrmypdf not found on PATH, copying original PDF")
-        _copy_prepared_pdf(input_pdf, output_pdf)
-        return native_outcome
+        raise FileNotFoundError("Required OCR unavailable: ocrmypdf not found on PATH")
 
     ocr_mode = detection_result.get("ocr_mode", "skip_text")
     mode_flag = {
@@ -3103,11 +3068,7 @@ def prepare_pdf(
             extra_isos=probe_langs[1:],
         )
     if not langs:
-        logger.warning(
-            "No Tesseract languages available; copying original PDF (OCR skipped)"
-        )
-        _copy_prepared_pdf(input_pdf, output_pdf)
-        return native_outcome
+        raise RuntimeError("Required OCR unavailable: no Tesseract languages installed")
     lang_arg = "+".join(langs)
 
     page_count, preserved_pages = _readable_rotated_pages(input_pdf, detection_result)
@@ -3190,55 +3151,29 @@ def prepare_pdf(
         ocr_pages = [n for n in range(1, page_count + 1) if n not in preserved_set]
         cmd += ["--pages", _page_ranges(ocr_pages)]
 
-    cmd += [str(input_pdf), str(output_pdf)]
-
-    ocr_timeout = _ocr_timeout_for(input_pdf, len(langs))
-    try:
-        # _run_ocr, not subprocess.run: a plain timeout kills ocrmypdf and
-        # reparents its Tesseract workers to PID 1, where they keep burning
-        # the cores the *next* document needs. Only the --redo-ocr retry
-        # below went through it when #209 added it, so the common path still
-        # seeded the node with the load that starves later OCR runs (#254).
-        result = _run_ocr(cmd, ocr_timeout)
-    except subprocess.TimeoutExpired:
-        # Re-raise so the wrapping _stage records reason_code=timeout.
-        # The pipeline-level try/except still catches and continues to
-        # the next paper, with the timeout structured into stage_failures[].
-        logger.warning("OCR timed out after %.0fs on %s", ocr_timeout, input_pdf.name)
-        raise
-
-    if result.returncode != 0 and mode_flag == "--redo-ocr":
-        # --redo-ocr is the fussiest of the three modes: it refuses on
-        # PDFs whose existing text it can't cleanly attribute. Falling
-        # back to --force-ocr still gets the scanned half OCR'd, at the
-        # cost of rasterizing the digital half — worse than --redo-ocr,
-        # much better than shipping the original untouched.
-        logger.warning(
-            "--redo-ocr failed (exit %d) on %s; retrying with --force-ocr",
-            result.returncode, input_pdf.name,
-        )
-        if result.stderr:
-            logger.warning("ocrmypdf stderr (head): %s", result.stderr[:500])
-        cmd[1] = mode_flag = "--force-ocr"
-        try:
+    if output_pdf.exists() and os.path.samefile(input_pdf, output_pdf):
+        raise shutil.SameFileError(input_pdf, output_pdf, "source and output are the same file")
+    with tempfile.TemporaryDirectory(dir=output_pdf.parent, prefix=".ocr-") as tmp:
+        staged = Path(tmp) / "prepared.pdf"
+        cmd += [str(input_pdf), str(staged)]
+        ocr_timeout = _ocr_timeout_for(input_pdf, len(langs))
+        modes = [mode_flag, "--force-ocr"] if mode_flag == "--redo-ocr" else [mode_flag]
+        attempts = []
+        for mode_flag in modes:
+            cmd[1] = mode_flag
             result = _run_ocr(cmd, ocr_timeout)
-        except subprocess.TimeoutExpired:
-            logger.warning(
-                "OCR timed out after %.0fs on %s", ocr_timeout, input_pdf.name
-            )
-            raise
-
-    if result.returncode != 0:
-        logger.warning(
-            "OCR failed (exit %d) on %s, copying original PDF",
-            result.returncode, input_pdf.name,
-        )
-        # ocrmypdf writes human-readable errors to stderr; log a truncated
-        # version so one bad doc doesn't flood the pipeline log.
-        if result.stderr:
-            logger.warning("ocrmypdf stderr (head): %s", result.stderr[:500])
-        _copy_prepared_pdf(input_pdf, output_pdf)
-        return native_outcome
+            if result.returncode == 0:
+                os.replace(staged, output_pdf)
+                break
+            stderr_file = output_pdf.with_name(f"ocr-{mode_flag.lstrip('-')}.stderr.log")
+            stderr_file.write_text(result.stderr or "", encoding="utf-8")
+            attempts.append({"mode": mode_flag, "command": list(cmd), "exit_code": result.returncode,
+                             "stderr_file": stderr_file.name})
+            logger.warning("OCR %s exited %s on %s; see %s", mode_flag, result.returncode,
+                           input_pdf.name, stderr_file)
+            staged.unlink(missing_ok=True)
+        else:
+            raise OCRPreparationError(attempts)
 
     logger.info(
         "OCR completed successfully (mode=%s langs=%s)", mode_flag, lang_arg
@@ -3246,6 +3181,9 @@ def prepare_pdf(
     _log_ocr_warnings(result.stderr, input_pdf.name)
     outcome = _report_ocr_page_loss(output_pdf, input_pdf.name, result.stderr)
     outcome["ocr_jobs"] = ocr_jobs
+    if attempts:
+        outcome["ocr_attempts"] = [*attempts, {"mode": mode_flag, "command": list(cmd),
+                                               "exit_code": 0}]
     outcome.update(native_outcome)
     outcome.update(preservation)
     from .source_spacing_recovery import inspect_source_spacing

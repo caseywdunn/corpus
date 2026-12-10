@@ -59,7 +59,7 @@ _FIGURE_REF_RE = re.compile(
     + _FIGURE_PREFIX
     + r""")   # prefix
     \s*
-    (\d+(?:\s*[-\u2013\u2014]\s*\d+)?) # number or compound/range
+    ([A-Za-z]\d+\b|\d+(?:\s*[-\u2013\u2014]\s*\d+)?) # number or compound/range
     """,
     re.IGNORECASE | re.VERBOSE,
 )
@@ -105,7 +105,7 @@ _CAPTION_OPENER_FUZZY = r"f[a-z0-9]{1,5}|p[a-z]?[uy]c"
 # accepting arbitrary OCR-like letter runs would turn prose into identifiers.
 _OCR_FIGURE_NUMBER_TOKEN = r"r[o0](?:r)?(?![A-Za-z])"
 _FIGURE_NUMBER_TOKEN = (
-    r"(?:\d+(?:\.\d+)?[a-z]?|[IVXLCDMivxlcdm]+(?![A-Za-z])|"
+    r"(?:[a-z]\d+\b|\d+(?:\.\d+)?[a-z]?|[IVXLCDMivxlcdm]+(?![A-Za-z])|"
     + _OCR_FIGURE_NUMBER_TOKEN + r")"
 )
 
@@ -437,7 +437,7 @@ def parse_panels_from_caption(caption_text: str) -> List[Dict]:
 # figures the running text cites that docling didn't extract. Trailing
 # lookahead excludes "Fig. 4.1" (subsection) and "Figure N,000" (numerics).
 _FIGURE_MENTION_RE = re.compile(
-    r"\b(?:" + _FIGURE_PREFIX + r")\s*(\d+(?:\s*[-\u2013\u2014]\s*\d+)?)(?![\w.,]\d)",
+    r"\b(?:" + _FIGURE_PREFIX + r")\s*([A-Za-z]\d+\b|\d+(?:\s*[-\u2013\u2014]\s*\d+)?)(?![\w.,]\d)",
     re.IGNORECASE,
 )
 
@@ -467,7 +467,7 @@ def _extract_caption_candidate_for_number(text: str, figure_number: str) -> str:
     if not mentions:
         return ""
     any_fig = re.compile(
-        r"(?:" + _FIGURE_PREFIX + r")\s*\d+",
+        r"(?:" + _FIGURE_PREFIX + r")\s*(?:[a-z]\d+|\d+)",
         re.IGNORECASE,
     )
     best = ""
@@ -589,6 +589,8 @@ def _canonical_figure_number(token: str) -> str:
     token = (token or "").strip()
     if re.fullmatch(_OCR_FIGURE_NUMBER_TOKEN, token, re.IGNORECASE):
         return token.lower().replace("r", "1").replace("o", "0")
+    if re.fullmatch(r"[A-Za-z]\d+", token):
+        return token.upper()
     roman = _roman_to_int(token)
     return str(roman) if roman is not None else token.lower()
 
@@ -708,7 +710,7 @@ def _reference_figure_numbers(
     """Prefer a document's chapter namespace; expand an ordinary short range."""
     token = re.sub(r"\s*[-\u2013\u2014]\s*", "-", token)
     if "-" not in token:
-        return [token]
+        return [token.upper()]
     left, right = token.split("-", 1)
     if not plural and (
         token in known or any(
@@ -796,6 +798,16 @@ def _bbox_union(a: List[float], b: List[float]) -> List[float]:
 def _vertical_gap(a: List[float], b: List[float]) -> float:
     """Smallest vertical edge distance between two bottom-left-origin boxes."""
     return min(abs(a[1] - b[3]), abs(b[1] - a[3]))
+
+
+def _caption_vertical_gap(a: List[float], b: List[float]) -> float:
+    """Vertical separation for ownership; overlapping boxes are adjacent.
+
+    Layout crops can include the first caption line. Absolute edge distances
+    would penalize that overlap and prefer a separate caption above the image.
+    Keep this distinct from edge distance used by other layout operations.
+    """
+    return max(0.0, a[1] - b[3], b[1] - a[3])
 
 
 def _horizontal_overlap(a: List[float], b: List[float]) -> float:
@@ -1048,7 +1060,7 @@ def _label_before_body(document, page: int, body_bbox: List[float]):
 
 def _substantial_picture_owns_candidate(
     document, current_picture, current_bbox: List[float], page: int,
-    candidate_bbox: List[float],
+    candidate_bbox: List[float], candidate_number: Optional[str] = None,
 ) -> bool:
     """Whether a next-page label has a materially better picture on its page.
 
@@ -1071,7 +1083,31 @@ def _substantial_picture_owns_candidate(
             continue
         if _bbox_area(bbox) < current_area * _CROSS_PAGE_OWNER_MIN_AREA_RATIO:
             continue
-        if _vertical_gap(bbox, candidate_bbox) <= _CROSS_PAGE_OWNER_MAX_GAP_PTS:
+        distance = _caption_vertical_gap(bbox, candidate_bbox)
+        if distance <= _CROSS_PAGE_OWNER_MAX_GAP_PTS:
+            # A page can begin with the previous image's caption and then
+            # contain a separately captioned image. The local image must not
+            # veto that earlier caption when a distinct caption is materially
+            # closer to it. Use the same gap and margin as the structural-link
+            # override below; ambiguous alternatives retain the existing veto.
+            owns_other_caption = False
+            for item in getattr(document, "texts", None) or []:
+                for text, other_bbox, other_page in _text_fragments(item):
+                    number = parse_figure_number(text)
+                    if (other_page != page or not number
+                            or number == candidate_number
+                            or _horizontal_overlap(bbox, other_bbox) <= 0):
+                        continue
+                    other_distance = _caption_vertical_gap(bbox, other_bbox)
+                    if (other_distance <= _CAPTION_COMPONENT_MAX_GAP_PTS
+                            and distance - other_distance
+                            >= _HEURISTIC_OVERRIDE_MARGIN_PTS):
+                        owns_other_caption = True
+                        break
+                if owns_other_caption:
+                    break
+            if owns_other_caption:
+                continue
             return True
     return False
 
@@ -1272,7 +1308,7 @@ def _position_key(bbox):
 # This is only the minimum for collecting candidate legend entries. Caption
 # count alone cannot establish that the figures share one image (#336).
 _MIN_PLATE_LEGEND_ENTRIES = 2
-PLATE_ASSOCIATION_POLICY = "caption-source-groups-chapter-figure-ids-v2"
+PLATE_ASSOCIATION_POLICY = "source-local-caption-and-appendix-ids-v3"
 
 # A legend line *opens* with the label of the figure it describes. A line that
 # merely mentions a figure number somewhere in its middle is a cross-reference,
@@ -2224,7 +2260,7 @@ def extract_caption_info(picture, document) -> Dict:
                 if completion:
                     text, bbox = completion
                 distance = (
-                    _vertical_gap(pic_bbox, bbox)
+                    _caption_vertical_gap(pic_bbox, bbox)
                     if pic_bbox is not None else None
                 )
                 confidence = (
@@ -2281,12 +2317,13 @@ def extract_caption_info(picture, document) -> Dict:
                     picture_page=pic_page,
                     # Ownership follows the opener's anchor, not the extent
                     # of panel text appended below it.
-                    distance=_vertical_gap(pic_bbox, bbox),
+                    distance=_caption_vertical_gap(pic_bbox, bbox),
                     confidence=confidence,
                     fragments=parts,
                 )
                 if page_distance and _substantial_picture_owns_candidate(
                     document, picture, pic_bbox, page, bbox,
+                    candidate["figure_number"],
                 ):
                     candidate["rejection_reason"] = (
                         "substantial_picture_on_caption_page"
@@ -3454,7 +3491,8 @@ def link_chunks_to_figures(
 
     Multiple figures can share a figure_number in the same doc (e.g.,
     "Fig. 1A" vs "Fig. 1B" or plate reuse); in that case the link is
-    many-to-many within the matching number. Figures without a parseable
+    local to a uniquely supported page when numbers span multiple pages.
+    Unresolved page collisions are reported in ambiguous_figure_refs. Figures without a parseable
     number simply never match and come out with an empty
     ``referenced_in_chunks`` — accurate, and distinguishable from zero
     references to a parseable-number figure.
@@ -3467,55 +3505,42 @@ def link_chunks_to_figures(
         chunk["figure_refs"] = []
     for figure in figures:
         figure["referenced_in_chunks"] = []
-    # Build figure_number -> [figure_id, ...]
-    number_to_figure_ids: Dict[str, List[str]] = {}
+    by_number = {}
+    by_id = {}
     for fig in figures:
-        num = fig.get("figure_number")
-        # Fallback: parse figure number from caption text if not already set
-        if not num:
-            caption = fig.get("caption_text") or ""
-            num = parse_figure_number(caption)
-        if not num:
-            continue
-        number_to_figure_ids.setdefault(str(num), []).append(fig["figure_id"])
-        # Initialize bucket if missing
-        fig.setdefault("referenced_in_chunks", [])
+        number = fig.get("figure_number") or parse_figure_number(fig.get("caption_text"))
+        if number:
+            by_number.setdefault(str(number), []).append(fig)
+            by_id[fig["figure_id"]] = fig
 
-    if not number_to_figure_ids:
-        # Nothing to link; still initialize the fields on everything so
-        # output schema is stable.
-        for fig in figures:
-            fig.setdefault("referenced_in_chunks", [])
-        for ch in chunks:
-            ch.setdefault("figure_refs", [])
-        return chunks, figures
-
-    for ch in chunks:
-        text = ch.get("text", "") or ""
-        seen_here: set = set()
-        for m in _FIGURE_REF_RE.finditer(text):
-            for num in _reference_figure_numbers(
-                m.group(1), set(number_to_figure_ids),
-                plural=bool(_PLURAL_FIGURE_REF_RE.match(m.group(0))),
-            ):
-                for fid in number_to_figure_ids.get(num, []):
-                    if fid in seen_here:
+    known = set(by_number)
+    for chunk in chunks:
+        chunk.pop("ambiguous_figure_refs", None)
+        pages = {item["page"] for item in chunk.get("source_items") or []
+                 if isinstance(item.get("page"), int)}
+        linked = set()
+        for mention in _FIGURE_REF_RE.finditer(chunk.get("text") or ""):
+            numbers = _reference_figure_numbers(
+                mention.group(1), known, plural=bool(_PLURAL_FIGURE_REF_RE.match(mention.group())))
+            for number in numbers:
+                candidates = by_number.get(number, [])
+                candidate_pages = {fig.get("page") for fig in candidates}
+                if len(candidate_pages) > 1:
+                    # Across chapters a repeated number alone cannot identify a
+                    # target. Accept a unique local page (including facing-page
+                    # captions); keep same-page panels and shared plates together.
+                    nearby = {p for p in candidate_pages if p is not None
+                              and any(abs(p - source) <= 1 for source in pages)}
+                    if len(nearby) != 1 or None in candidate_pages:
+                        chunk.setdefault("ambiguous_figure_refs", {})[number] = [
+                            fig["figure_id"] for fig in candidates]
                         continue
-                    seen_here.add(fid)
-        refs = sorted(seen_here)
-        ch["figure_refs"] = refs
-        for fid in refs:
-            # Append chunk_id to figure's referenced_in_chunks
-            for fig in figures:
-                if fig["figure_id"] == fid:
-                    lst = fig.setdefault("referenced_in_chunks", [])
-                    cid = ch.get("chunk_id")
-                    if cid and cid not in lst:
-                        lst.append(cid)
-                    break
-    # Ensure every figure has the field (even if no refs)
-    for fig in figures:
-        fig.setdefault("referenced_in_chunks", [])
+                    candidates = [fig for fig in candidates if fig.get("page") in nearby]
+                linked.update(fig["figure_id"] for fig in candidates)
+        chunk["figure_refs"] = sorted(linked)
+        if chunk.get("chunk_id"):
+            for fid in linked:
+                by_id[fid]["referenced_in_chunks"].append(chunk["chunk_id"])
     return chunks, figures
 
 

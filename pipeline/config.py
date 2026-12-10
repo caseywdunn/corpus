@@ -199,6 +199,8 @@ _DEFAULT_CONFIG = {
         # 20 s/page with seven, so the 1,549-page delle Chiaje 1830-31
         # needs anywhere from 34 min to ~8.6 h while a 3-page paper
         # should still fail fast if it hangs.
+        "scan_detection": 600,
+        "figure_pass3a_rois": 1800,
         "ocr": 1800,         # floor, not the whole budget
         "ocr_per_page": 30,  # generous vs 20 s/page worst observed
         "grobid": 300,       # 5 min — enforced by GrobidClient default
