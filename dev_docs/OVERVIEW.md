@@ -321,6 +321,14 @@ receipts. Missing or failed completion evidence still requires a retry.
 `ocr.tesseract_page_timeout` remains fingerprinted because Tesseract can omit
 a page's text while the enclosing OCR command exits successfully.
 
+Scan detection and CPU figure panel OCR have independent per-document budgets
+in seconds, `stage_timeouts.scan_detection` and `stage_timeouts.figure_pass3a_rois`.
+A timeout terminates the stage and its subprocesses. Stage 1 records the failure,
+continues with the remaining documents, and reports a failed batch for retry.
+A terminal OCRmyPDF error records each failed command, exit code and stderr log
+in the document's preparation failure. Once the cause is corrected, ordinary
+resume retries the document and refreshes dependent artifacts.
+
 Producer and dependent completion receipts are cleared **before** producer
 writes, including forced reruns. Failed or interrupted work cannot retain an
 old success receipt. Logs and `summary.json`'s `processing_summary.rerun_reasons`

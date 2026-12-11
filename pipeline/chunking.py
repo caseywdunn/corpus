@@ -19,7 +19,34 @@ from .key_context import KEY_BRANCH_CONTEXT_POLICY, link_key_fragments
 from .treatment_context import TREATMENT_CONTEXT_POLICY
 
 logger = logging.getLogger(__name__)
-CHUNK_CONTENT_POLICY = "nonempty-serialized-units-v1"
+CHUNK_CONTENT_POLICY = "nonempty-units-with-output-context-v2"
+
+
+def _output_declarations(document):
+    """Associate an immediately preceding sibling declaration with Output prose.
+
+    A same-level Output heading shadows the preceding model declaration in
+    Docling. Retain the printed declaration with results up to the next
+    heading, without adding a level to the source hierarchy.
+    """
+    from docling_core.types.doc import SectionHeaderItem, TitleItem
+
+    declarations = {}
+    previous = active = output_ref = None
+    for item, _ in document.iterate_items():
+        if isinstance(item, (SectionHeaderItem, TitleItem)):
+            active = output_ref = None
+            if (isinstance(item, SectionHeaderItem) and previous is not None
+                    and item.text.strip().rstrip(":").casefold() == "output"
+                    and item.parent == previous.parent and item.level == previous.level):
+                active = previous
+                output_ref = item.get_ref()
+            previous = item if isinstance(item, SectionHeaderItem) else None
+        else:
+            previous = None
+            if active is not None and item.parent in (active.parent, output_ref):
+                declarations[item.self_ref] = active
+    return declarations
 
 
 def chunk_text(
@@ -65,6 +92,7 @@ def chunk_text(
                                             materialize_treatment_context)
             from .table_structure import SourceTableSerializerProvider, table_chunk_metadata
             context_by_ref = materialize_treatment_context(dl_doc)
+            declarations = _output_declarations(dl_doc)
             # First obtain item-sized chunks, then apply the pinned Docling
             # token-aware merge within source treatment/section boundaries.
             chunker = HybridChunker(merge_peers=False, serializer_provider=SourceTableSerializerProvider())
@@ -83,7 +111,10 @@ def chunk_text(
             try:
                 item_chunks = list(chunker.chunk(dl_doc=dl_doc))
                 chunk_iter = []
-                for _, group in groupby(item_chunks, key=lambda c: context_merge_key(c, context_by_ref)):
+                for _, group in groupby(item_chunks, key=lambda c: (
+                        context_merge_key(c, context_by_ref),
+                        tuple(sorted({declarations[i.self_ref].self_ref for i in c.meta.doc_items
+                                      if i.self_ref in declarations})))):
                     chunk_iter.extend(chunker._merge_chunks_with_matching_metadata(list(group)))
             finally:
                 _tok_log.setLevel(_prev_level)
@@ -105,10 +136,19 @@ def chunk_text(
                     section_class = None
                 if context["section_type"] == "diagnosis" or (context["section_type"] or "").startswith("description"):
                     section_class = "description"
+                passage = c.text
+                contexts = {declarations[item.self_ref].self_ref: declarations[item.self_ref]
+                            for item in c.meta.doc_items if item.self_ref in declarations}
+                if len(contexts) == 1:
+                    declaration = next(iter(contexts.values()))
+                    passage = declaration.text + "\n" + passage
+                    context["source_items"] = (
+                        chunk_source_context([declaration], context_by_ref)["source_items"]
+                        + context["source_items"])
                 chunks.append(
                     {
                         "chunk_id": f"chunk_{len(chunks)}",
-                        "text": c.text,
+                        "text": passage,
                         "headings": headings,
                         "section_class": section_class,
                         "captions": captions,

@@ -322,6 +322,9 @@ stage_timeouts:
   # small hung document failing fast; `ocr_per_page` is what lets a
   # 1,500-page monograph finish. On timeout the stage fails outright,
   # so both are deliberately generous.
+  # Per-document process-group deadlines, in seconds.
+  scan_detection: 600
+  figure_pass3a_rois: 1800
   ocr: 1800
   ocr_per_page: 30
   grobid: 300

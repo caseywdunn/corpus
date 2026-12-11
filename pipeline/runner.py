@@ -35,14 +35,14 @@ from .figure_materialization import rebuild_figure_base
 from .figure_passes import (
     _crossref_chunks_and_figures,
     _pass25_annotate_figures,
-    _pass3a_annotate_rois,
     _pass3b_annotate_rois,
 )
 from .figures import generate_figures_report, resolve_compound_figures
 from .grobid_client import GrobidClient
 from .metadata import extract_metadata
 from .pageselect import annotate_source_pages, selection_for, write_subset
-from .scan import detect_scan_type, prepare_pdf
+from .scan import prepare_pdf
+from .stage_worker import annotate_figure_rois as _pass3a_annotate_rois, detect_scan_type
 from .taxa import TaxonomyDB
 from .stages import (
     _HugeDocumentError,
@@ -310,6 +310,7 @@ def run_pdf_processing_pipeline(
                 # A new preparation can find no repair candidates. Retire its
                 # prior receipt instead of reusing evidence from an old policy.
                 retired_native_receipt = detection_result.pop("native_text_recovery", None)
+                prior_attempts = detection_result.pop("ocr_attempts", None)
                 # #254 — pages the per-page OCR timeout gave up on. ocrmypdf
                 # copies the un-OCR'd image through and exits 0, so without
                 # this the loss reaches summary.json as nothing at all: the
@@ -317,7 +318,7 @@ def run_pdf_processing_pipeline(
                 # the only trace is a warning in one array task's log.
                 # scan_detection.json is where OCR's account of the document
                 # already lives, and it is what _run_quality_gates reads.
-                if ocr_outcome or retired_native_receipt is not None:
+                if ocr_outcome or retired_native_receipt is not None or prior_attempts is not None:
                     detection_result.update(ocr_outcome or {})
                     with open(detection_file, "w") as f:
                         json.dump(stamp_artifact(detection_result), f, indent=2)

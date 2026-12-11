@@ -878,11 +878,14 @@ def _stage(
             "ok": err is None,
         })
         if err is not None:
+            from .scan import OCRPreparationError
             reason_code, detail = _classify_exception(err)
             processing_summary.setdefault("stage_failures", []).append({
                 "stage": name,
                 "reason_code": reason_code,
                 "reason_detail": detail[:500],
+                **({"ocr_attempts": err.attempts, "fallback": "none"}
+                   if isinstance(err, OCRPreparationError) else {}),
                 "started_at": started_at,
                 "ended_at": ended_at,
                 "duration_s": duration_s,

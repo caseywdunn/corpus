@@ -5,7 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.5.1] - 2026-12-10
+
+### Fixed
+
+- Required OCR failures now fail PDF preparation for the affected document,
+  retain the command, exit code and stderr, and retry on resume (#355).
+- Scan detection and figure panel OCR now have configurable per-document
+  process deadlines. A timeout records the failed stage and releases the
+  worker to process the next document (#340).
+- Figure extraction preserves letter-prefixed identifiers such as S3 and C2.
+  References to numbers reused on different pages require a unique local
+  target. Caption ownership accounts for captions overlapping the image and
+  for independently captioned images on the following page (#351–#353).
+- Table exports and searchable passages include attached footnotes. An Output
+  section immediately following a same-level declaration retains that source
+  context with its result passages (#354).
 
 ### Changed
 

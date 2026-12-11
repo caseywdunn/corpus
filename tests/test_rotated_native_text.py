@@ -52,7 +52,7 @@ def test_automatic_ocr_preserves_only_readable_rotated_pages(monkeypatch, tmp_pa
 
     def fake_ocr(command, _timeout):
         captured["command"] = command
-        shutil.copyfile(source, output)
+        shutil.copyfile(source, command[-1])
         return SimpleNamespace(returncode=0, stderr="")
 
     monkeypatch.setattr(scan.shutil, "which", lambda name: f"/usr/bin/{name}")
@@ -71,7 +71,8 @@ def test_automatic_ocr_preserves_only_readable_rotated_pages(monkeypatch, tmp_pa
         "pages": [2],
         "original_pages": [6],
     }
-    assert command[-2:] == [str(source), str(output)]
+    assert command[-2] == str(source)
+    assert output.is_file()
 
 
 def test_explicit_force_keeps_all_pages_selected(tmp_path):
