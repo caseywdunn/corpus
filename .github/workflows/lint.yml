@@ -72,6 +72,11 @@ jobs:
           ruff check pipeline mcpsrv bib tools
           python -m pytest -v tests/test_no_undefined_names.py
 
+      - name: Install pdfinfo for library validation tests
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends poppler-utils
+
       - name: Unit tests (deselect corpus-build markers)
         # `-m "not corpus_required and not resume_scenario"` excludes the
         # ~73 ground-truth tests that need a built demo (covered by T1/T2)

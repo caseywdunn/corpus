@@ -1,133 +1,19 @@
-# PLAN.md — Corpus pipeline (v1.5)
+# PLAN.md — v1.6 skills and future work
 
-**Prior cycles are recorded elsewhere, not here.** A minor or major
-release entry in [CHANGELOG.md](../CHANGELOG.md) opens with the cycle's
-organizing theme — required going forward by
-[CONTRIBUTING.md](../CONTRIBUTING.md)'s release ritual, step 2, and
-present on every entry back to 0.4.0 — and each cycle's punch list is
-preserved in its own tag's copy of this file
-([v0.6.0](https://github.com/caseywdunn/corpus/blob/v0.6.0/dev_docs/PLAN.md),
-[v1.0.0](https://github.com/caseywdunn/corpus/blob/v1.0.0/dev_docs/PLAN.md),
-[v1.2.0](https://github.com/caseywdunn/corpus/blob/v1.2.0/dev_docs/PLAN.md)).
-In one line each: v0.1 shipped the extraction → annotation → indexing →
-MCP-serving stack; v0.2 hardened internals; v0.3 collapsed the user
-surface into one CLI plus a per-corpuscle `config.yaml`; v0.4 closed
-silent-failure modes and gated the next cycle on tiered CI; v0.5 was the
-served-bundle quality cycle; **v0.6** froze the MCP surface at **38
-tools**, which every cycle since has held; **v1.0** made a green CI badge
-mean a fresh install works, validated on the full Bouchet corpus with 0
-stage failures; **v1.1.1** made `CITATION.cff` schema-valid,
-which is what had been silently blocking Zenodo archival since v0.3.0; and
-**v1.2** built the gold transcription set and scored the extractor against
-it — the first signal this project has had that measures the pipeline
-against something other than itself; **v1.3** made evidence auditable —
-captions carry provenance, references are separated from canonical works, a
-re-run cannot leave stale evidence, and an operator can inspect a parse
-against the original page ([v1.3.0](https://github.com/caseywdunn/corpus/blob/v1.3.0/dev_docs/PLAN.md),
-Zenodo [10.5281/zenodo.22647843](https://doi.org/10.5281/zenodo.22647843)); and
-**v1.4** went after the results that were wrong without saying so and the build
-hazards behind them, taking the tracker from 34 open issues to 13
-([v1.4.0](https://github.com/caseywdunn/corpus/blob/v1.4.0/dev_docs/PLAN.md)).
+The v1.5 releases are recorded in [CHANGELOG.md](../CHANGELOG.md) and the dated
+[v1.5 build record](V1_5_BOUCHET_BUILD.md). This file tracks work after that
+release. The v1.5 plan and detailed acceptance history remain in Git history;
+issue trackers retain the follow-up cases. The four execution planes and import
+direction in [AGENTS.md](../AGENTS.md) continue to apply.
 
-**v1.4 (2026-09-09) is the one v1.5 grows directly out of.** Its theme
-paragraph is in the CHANGELOG; what matters here is the inheritance. The
-defects that were wrong without saying so are closed: a text layer of
-unmappable glyph indices no longer counts as clean, OCR packs are chosen from
-the page images and corroborated before they override, abbreviated binomials
-resolve, and the MCP tools report what they returned rather than only whether
-they truncated. Alongside them the build hazards — a fixed Grobid port, a GPU
-allocation quietly becoming a CPU one, an unbounded build, silent long stages.
+## v1.6 — skills and usage
 
-Three instruments carry forward and should keep being used: the gold set from
-v1.2, the build-comparison harness (`tools/qc/build_reference.py`), and — new
-in v1.4 — the **local measurement substrate**, which sizes a change against all
-1,775 reference documents in minutes on a laptop. Nine of v1.4's twenty-two
-items had their shape changed by measurement before they were written, six
-against the issue's own proposal, and six needed deletion or nothing rather
-than new code. **Measure before writing** is now the cheapest step, not the
-expensive one.
-
-Two things v1.4 established that v1.5 should not re-derive:
-
-- **A comparison matrix with no self-comparison in it measures nothing.** The
-  first local-VLM report compared every dtype against every other and against
-  production's ROIs, and everything disagreed with everything — uninterpretable
-  until two runs of one dtype established what the model's disagreement with
-  *itself* looks like. That control is now the first thing to run, not the last.
-- **Pass 3b geometry is not reproducible**, run to run on one accelerator or
-  across accelerators. Measured, recorded in the standing gates, and the reason
-  small ROI deltas between builds are not a defect signal on their own.
-
-What v1.4 did *not* do is build anything a user talks to. That is v1.5.
-
-**Standing gates** — the rules that outlive any one cycle, including what
-"an update is correct" means and how a release is validated — are at the
-end of this document, with the other durable reference material.
-
-Doc map unchanged: architectural background in
-[OVERVIEW.md](OVERVIEW.md); per-feature history in
-[CHANGELOG.md](../CHANGELOG.md); the API contract in
-[API_STABILITY.md](API_STABILITY.md); HPC operations in
-[BOUCHET.md](BOUCHET.md); deployment in [DEPLOY.md](../DEPLOY.md);
-platform-portability criteria in
-[PLATFORM_SMOKE.md](PLATFORM_SMOKE.md). Open work is tracked in
-[GitHub issues](https://github.com/caseywdunn/corpus/issues).
-
-## v1.4 — shipped 2026-09-09
-
-Closed and preserved in [the tag's copy of this
-file](https://github.com/caseywdunn/corpus/blob/v1.4.0/dev_docs/PLAN.md); the
-theme paragraph is in [CHANGELOG.md](../CHANGELOG.md). Twenty-two items, the
-tracker from 34 open issues to 13.
-
-Two carried forward rather than closed, both surfaced by the release rebuild
-and both real:
-
-- **Stage 1's 256 GB is sized for the wrong thing.** One document OOMed at
-  268 GB inside a full 8-worker task and peaked at 38 GB when re-run alone, so
-  the bound that matters is worker concurrency, not per-document memory.
-  #182's `docling` knobs exist and are unset; nothing yet says what to set them
-  to. Raising `--mem` treats the symptom.
-- **Discovery-mode figure counts are unexplained.** One plate went 56 -> 35
-  `discovery_materialized` between the v1.3.0 and v1.4.0 builds on
-  byte-identical input images. ROI *coordinates* are known-nondeterministic and
-  excluded from the update contract; open-ended discovery *counts* are a
-  different path and were never measured. Settle it by running vision twice on
-  that document before treating it as noise.
-
-Also worth an hour: CI lanes install via `apt-get update` on GitHub's runner
-image, which ships a Google Chrome repo corpus never uses. A hash-sum mismatch
-there took out T3 and T1/T2 on the release commit three times on 2026-09-09.
-Dropping `/etc/apt/sources.list.d/google-chrome.list` before the update removes
-the whole class.
-
-## v1.5 — skills and usage
-
-Deferred from v1.4 so it can consume a clean tracker and trustworthy
-evidence rather than design around known gaps. v1.5 is the
-small client/workflow layer that turns the frozen retrieval surface into a
-repeatable answer. Its scope is deliberately limited to one library-building
-workflow, one corpus-consuming workflow, and the shortest public path through
-them.
-
-**Every item names its execution plane.** The four planes are defined under
-[Execution planes and data ownership](OVERVIEW.md#execution-planes-and-data-ownership)
-and restated as contributor invariants in [AGENTS.md](../AGENTS.md). This is the
-first cycle that builds things a user talks to, which is exactly where the
-invariants are easiest to violate without noticing: a skill that writes to the
-corpuscle, or a quick start that asks the running server to do build work, reads
-like a feature until someone traces it. Naming the plane makes that checkable at
-review time rather than after.
-
-The tag names **the plane whose data an item writes, not the process that runs
-it.** Every skill executes on the client, so tagging them all "client/agent"
-would say nothing; what distinguishes them is what they produce. `assemble-library`
-is library-curation work because it produces a library. Two corollaries: not
-everything has a plane — CI and documentation items get none rather than a forced
-one — and **a `plane:serve` item is an alarm**, because the running server is
-logically read-only. v1.5 has none, which is the point.
-
-The same tags exist as `plane:*` labels on the tracker, which is authoritative.
+Development now includes the v1.5.1 build fixes and the v1.6 work through
+`44977fe` on assemble-library, plugin scaffolding and configuration path
+expansion. Validate plugin installation as well as workflow output. **#297** (the
+plugin's accidental development MCP
+configuration) stays here, because the plugin is not in the v1.5 release.
+*No plane; packaging.*
 
 - [ ] **A `skills/` plugin directory and library-assembly skill** — *library
   curation* ([#178](https://github.com/caseywdunn/corpus/issues/178)). Skills may
@@ -174,36 +60,11 @@ The same tags exist as `plane:*` labels on the tracker, which is authoritative.
   from a library to a served answer. **It now ends at the corpuscle summary, not
   a monograph** — a quick start should not build a book, and stopping at the
   summary takes LaTeX out of a first-time reader's path entirely.
-- [ ] **Drop the Google Chrome apt repo before `apt-get update`** — *no plane;
-  repo infrastructure* ([#285](https://github.com/caseywdunn/corpus/issues/285)).
-  One line against a failure that took out three lanes on the v1.4.0 release
-  commit, in the window between merging and tagging where a red `main` is most
-  expensive.
 
-**The list grew from four items to eight; the cycle did not.** Three of the four
-additions are subtractions from items already here — #286 comes out of #179, and
-#287 and #288 come out of #180's own "bake-ins" list, where they were named as
-the changes that would make that issue tractable. The fourth, #285, is a one-line
-CI fix. Nothing new was taken on.
-
-What the split buys is that **#180 no longer depends on #179.** Before it, the
-shortest public path through corpus could not ship until the longest one did.
-#179 is now the only item that can slip without taking the quick start with it —
-and it is the one most likely to, carrying eight open design questions in its
-body. If v1.5 runs long, #179 defers to v1.6 and the cycle still delivers a
-complete public path.
-
-Bulk export ([#88](https://github.com/caseywdunn/corpus/issues/88) Part 2 and
-[#93](https://github.com/caseywdunn/corpus/issues/93)), reconciliation changes,
-new MCP tools, unrelated housekeeping and new scientific extraction layers are
-not part of v1.5. If the clade-monograph acceptance run exposes another
-evidence-integrity defect, fix it as a defect; do not expand the skills cycle
-into another pipeline redesign.
-
-## v1.6 candidate — closing the improvement loop
+## Unscheduled — closing the improvement loop
 
 Not scheduled; recorded together because they are one body of work and the
-ordering inside it matters. v1.5 builds the forward path — library to build to
+ordering inside it matters. The skills cycle builds the forward path — library to build to
 bundle to answer. This is the **return edge**: reading a built corpuscle to
 find what its inputs got wrong, and proposing the reviewed edit that makes the
 next build better. See [OVERVIEW.md](OVERVIEW.md#execution-planes-and-data-ownership),
@@ -263,150 +124,27 @@ Adjacent, found while scoping the above:
   were corrected. Per-lap cost is what decides whether users keep going round,
   and #178 generates multi-category lexicons by default.
 
-## Unscheduled
+## Other deferred work
 
-This is a selected orientation list, not a second issue tracker; GitHub issues
-are authoritative. Dependencies that matter are stated inline. Split because
-the two halves get picked up for different reasons: a known defect is picked up
-when it bites someone, an unbuilt feature when something makes it worth
-building.
-
-**Pruned at the head of the v1.5 cycle.** The v1.4 list that used to live here
-pointed at a section that is now a stub, and the defects below it had drifted
-badly: eleven items still carried open checkboxes after their issues closed in
-v1.4 (#80, #164, #165, #166, #168, #169, #170, #175, #182, #263, #270). They are
-gone rather than ticked — the v1.4.0 tag's copy of this file has them with their
-measurement notes, which is where shipped work lives.
-
-What remains here is genuinely unscheduled: new extraction layers, bulk export,
-`verify_claim`, embedding-model migration, MCP scaling, and the direction
-questions.
-
-**Check before trusting a checkbox.** This section is an orientation list, not a
-tracker, and it goes stale in exactly one direction — an issue closes and the box
-here does not. `gh api repos/caseywdunn/corpus/issues/<n> --jq .state` settles it
-in a second. (`gh issue view` currently fails against this repo on a deprecated
-Projects-classic GraphQL field; `gh api` is the working path.)
-
-### Open defects
-
-Issue-backed, in dependency-free groups.
-
-**Extraction quality**
-
-- [ ] **Move the docling pin forward**
-  ([#283](https://github.com/caseywdunn/corpus/issues/283), superseding the
-  [#98](https://github.com/caseywdunn/corpus/issues/98) follow-up). Still
-  `docling==2.94.0`; current is **2.126.0**, so the pin is 32 minor versions
-  behind. #98 asked whether 2.95 or 2.96 broke MPS extraction — **that box is
-  dropped, not carried.** Thirty versions on it is archaeology: whatever broke
-  has almost certainly been rewritten, and the answer would not say whether
-  2.126 works. The question with a consumer is "does current docling extract
-  correctly on arm64?", which is one test rather than a bisect. Needs
-  Apple-Silicon hardware; budget for API churn rather than a version bump,
-  since nobody has read docling's changelog across that range.
-
-  Two things make this a smaller bet than when #98 was written. #99's guard
-  now treats a corpus-wide zero-chunk result as a hard error, so the silent
-  empty-bundle failure that made 2.96 dangerous fails loudly. And **v1.2's
-  fidelity harness ([#193](https://github.com/caseywdunn/corpus/issues/193))
-  gives this a criterion it never had** — "better or worse" against the gold
-  set rather than against impressions.
-
-**Housekeeping**
-
-- [x] **The local VLM loads in float32 on MPS**
-  ([#258](https://github.com/caseywdunn/corpus/issues/258)). Closed in v1.4:
-  measured on an M2 Max and the default stays float32. Half precision keeps
-  every panel but moves the boxes (mean IoU 0.65–0.75 against float32, worst
-  panel 0.0), while two float32 runs agree at 1.0 — greedy decoding over digit
-  tokens, so a flipped digit moves a coordinate hundreds of pixels. The memory
-  premise stands unfixed: float32 measured 37.69 GB on Metal, so a 32 GB Mac
-  still cannot run the default, and `figures.vision_dtype` is the fallback
-  there with documented worse geometry.
-- [x] **CI now looks at the repo root.** Shipped in v1.2.1 as
-  `tests/test_repo_root_is_clean.py`, an allowlist over `git ls-files`.
-  A stray 9-byte `%PDF-1.4` fragment named `6` sat next to `README.md`
-  through four green CI runs and a full release PR, caught by eye at the
-  v1.2.0 tag boundary — one merge from a citable Zenodo archive. T0 lints
-  `pipeline/`, `mcpsrv/`, `bib/` and `tools/` for undefined names; nothing
-  had an opinion about the top level. Note the file was *not* a shell typo
-  as first assumed: the test suite regenerated it on every run
-  ([#257](https://github.com/caseywdunn/corpus/issues/257)), which is why
-  deleting it once did not hold. Same shape as the `tools/` pyflakes gap
-  below — the check that would have caught it did not exist because nobody
-  had been bitten yet.
-- [x] **`tools/` is in the pyflakes gate.** Done alongside
-  [#193](https://github.com/caseywdunn/corpus/issues/193), which added
-  another script there. `tests/test_no_undefined_names.py` had linted
-  `pipeline/`, `mcpsrv/` and `bib/` only, so operator scripts never got
-  the NameError check [#75](https://github.com/caseywdunn/corpus/issues/75)
-  built it for — and those are run by hand at release time, where a
-  NameError costs a whole manual run rather than a fast test failure.
-
-**External contribution**
-
-- [ ] **[PR #144](https://github.com/caseywdunn/corpus/pull/144)** from
-  @beroe — original-description linking against in-corpus works
-  (423 → 505 of 598 ctenophore taxa). Mergeable and substantive, but it
-  is a 4-commit external change that has never run CI, and it touches
-  `bib/authority.py`, which #154 rewrote during the 1.0 cycle. It wants
-  a review and a CI run, not a fast merge. Note it overlaps #175: both
-  are `parse_authority`, from opposite ends.
-
-### Features awaiting motivation
-
-Net-new, safe to add after 1.0 without breaking the frozen surface —
-held because nothing has yet made them worth the cost.
-
-- **Container distribution image.** The only channel that can ship the
-  full native toolchain in one artifact: Docker is already a
-  prerequisite for Grobid, `docker-compose.yml` could bring up grobid +
-  corpus together, and #153's HPC user already runs Apptainer, which
-  pulls straight from a Docker registry. Costs: bind-mounting the PDF
-  directory, GPU passthrough for the local VLM, and a large image with
-  torch in it. 1.0's install path is verified continuously now, which was
-  the precondition — worth its own issue.
-- **`verify_claim`** ([#123](https://github.com/caseywdunn/corpus/issues/123)).
-  Per-claim ledger anchoring as a thin similarity-only wrapper over
-  `get_chunks_for_topic`. New tool — post-freeze by construction.
-- **Bulk export outside the MCP response channel**
-  ([#88](https://github.com/caseywdunn/corpus/issues/88) Part 2 and
-  [#93](https://github.com/caseywdunn/corpus/issues/93)). A local `corpus
-  export` or client-side download workflow fits the execution-plane contract;
-  an MCP tool that writes the server's filesystem does not.
-- **Rename `_serve/`**
-  ([#273](https://github.com/caseywdunn/corpus/issues/273)). Naming cleanup,
-  not evidence integrity; provide a deprecation/compatibility path because the
-  directory appears in operator scripts and documentation.
-- **Column-store shape for `lexicon_matrix`**
-  ([#83](https://github.com/caseywdunn/corpus/issues/83)). Token saving
-  at large-matrix scale; held pending a prompt-suite analysis showing it
-  matters.
-- **Figure-number extraction: the non-caption cases.**
-  [#16](https://github.com/caseywdunn/corpus/issues/16) is **closed** —
-  it landed the parsing half (`Taf. III.`, `Tab. XII.`, `Plate IV.`,
-  Roman→Arabic normalization and fixture-backed tests) of the corpus-wide gap.
-  What remains is papers with no caption at all, or a caption not near
-  its image, which needs vision OCR or a body-text-mention fallback.
-  **Untracked** — file an issue if picked up. v1.2's figure-fidelity
-  scoring ([#194](https://github.com/caseywdunn/corpus/issues/194)) is what
-  would size it.
-- **Vision pass corpus-scale validation.**
-  [#11](https://github.com/caseywdunn/corpus/issues/11) is **closed** as
-  carried-out-in-code: `corpus run` invokes the vision pass whenever
-  `figures.panel_detection` selects a vision backend and the host
-  capability check passes. A corpus-scale run happened in v1.0 with every
-  eligible figure reaching the vision pass. What remains
-  is the **figure-coverage audit**: count figures with `pass3c_status`
-  set, sum `missing_figures[]` lengths, and establish what "eligible"
-  excluded. v1.2's figure-detection scoring
-  ([#194](https://github.com/caseywdunn/corpus/issues/194)) subsumes the
-  accuracy half of this on 35 documents; the
-  corpus-scale count is still untracked release-validation work.
-- **Evaluate Cloud Run vs the EC2+ALB stack**
-  ([#89](https://github.com/caseywdunn/corpus/issues/89)). Deployment
-  decision, not part of the MCP API contract.
+- **#305/#342** — finish source-content acceptance for vision panel crops,
+  including the failed frozen targets, the missing original control manifest,
+  and safe handling of upstream raster/caption mismatches. The v1.5 coordinate
+  transform remains; in-bounds boxes and matching processor frames do not
+  certify complete panels. Version unassigned. `[plane:build]`
+- **#320** — improve diagnostic/key retrieval against the frozen source labels
+  and a separate independent set, without losing historical or prose controls.
+  The v1.5 evaluator and source repairs remain; ranking trials failed and were
+  not promoted. Version unassigned. `[plane:build/serve]`
+- **#330** — optional lexicon surface-form dossier support. `[plane:serve]`
+- **#333** — optional taxonomy miss diagnostics and matched-name presentation;
+  preserve truthful snapshot scope. `[plane:serve]`
+- **#283** — dependency upgrade, held unless a confirmed defect requires it and
+  the platform/fidelity checks justify it. *No plane; dependencies.*
+- **#88 / #93**, **#123** — bulk export and new claim-verification capability;
+  keep separate from repairing existing behavior. `[plane:client]`
+- **PR #144** — review any applicable original-description fixes against #311
+  and the new identity controls; do not merge an old unvalidated reconciliation
+  policy as a shortcut. `[plane:build]`
 
 ## Out of scope (longer horizon)
 
@@ -504,7 +242,7 @@ Two method notes that cost real time to learn, and will again:
 
 ### Validate a release against the full corpus, not only the gold set
 
-v1.3's release validation rebuilt all 1775 siphonophore documents, and that run
+v1.3's release validation rebuilt the full siphonophore corpus, and that run
 found four defects no unit test could reach: #278 (the taxonomy fingerprint
 hashed a file containing timestamps), #279 (concurrent Grobid jobs collide on a
 fixed port), #280 (CJK OCR whitespace is not reproducible), and #281 (the GPU
@@ -576,7 +314,7 @@ Generic shapes; concrete instantiations live in the corpuscle's
 | # | Pattern | Status entering v1.3 |
 | --- | --- | --- |
 | Q1 | "List all collection locations of `<species>`." | Partial — needs geographic mention layer ([#13](https://github.com/caseywdunn/corpus/issues/13), deferred to v2.0+) |
-| Q2 | "Compose a monographic review of `<genus>`." | Indices in place; v1.3 repairs caption/reference evidence and makes uncertainty inspectable before v1.5 adds the clade-monograph skill ([#179](https://github.com/caseywdunn/corpus/issues/179)) |
+| Q2 | "Compose a monographic review of `<genus>`." | Indices in place; v1.3 repairs caption/reference evidence and makes uncertainty inspectable before v1.6 adds the clade-monograph skill ([#179](https://github.com/caseywdunn/corpus/issues/179)) |
 | Q3 | "Make a key to identify species in `<genus>`." | Trait extraction deferred ([#14](https://github.com/caseywdunn/corpus/issues/14)) |
 | Q4 | "List all valid species + one-paragraph summary + diagnostic figures." | Indices in place; a corpus-scale vision run landed in v1.0 and figure detection became measurable against truth in v1.2. On the clean gold corpuscle, physical detection is 0.883 recall / 0.865 precision raw and 0.827 / 1.000 on the default MCP type surface. Caption identity binding is 0.641 / 0.987 against the corrected 839-identity yardstick; the remaining recall gap is predominantly absent upstream number evidence rather than selector error |
 | Q5 | "Summarize `<author X>`'s comments about `<author Y>`." | Indices in place |
