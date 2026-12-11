@@ -800,14 +800,18 @@ def _vertical_gap(a: List[float], b: List[float]) -> float:
     return min(abs(a[1] - b[3]), abs(b[1] - a[3]))
 
 
-def _caption_vertical_gap(a: List[float], b: List[float]) -> float:
-    """Vertical separation for ownership; overlapping boxes are adjacent.
+def _caption_vertical_gap(picture: List[float], label: List[float], *, same_page=True) -> float:
+    """A caption crossing the image's top or bottom edge has no whitespace gap.
 
-    Layout crops can include the first caption line. Absolute edge distances
-    would penalize that overlap and prefer a separate caption above the image.
-    Keep this distinct from edge distance used by other layout operations.
+    A label inside a composite plate or in a different column still needs its
+    distance to the edge. Treating every vertical overlap as zero makes all
+    such captions tie, irrespective of their horizontal positions (#353).
     """
-    return max(0.0, a[1] - b[3], b[1] - a[3])
+    crosses_bottom = label[1] < picture[1] <= label[3] <= picture[3]
+    crosses_top = picture[1] <= label[1] <= picture[3] < label[3]
+    if same_page and (crosses_bottom or crosses_top) and _horizontal_overlap(picture, label) > 0:
+        return 0.0
+    return _vertical_gap(picture, label)
 
 
 def _horizontal_overlap(a: List[float], b: List[float]) -> float:
@@ -2264,7 +2268,7 @@ def extract_caption_info(picture, document) -> Dict:
                 if completion:
                     text, bbox = completion
                 distance = (
-                    _caption_vertical_gap(pic_bbox, bbox)
+                    _caption_vertical_gap(pic_bbox, bbox, same_page=page == pic_page)
                     if pic_bbox is not None else None
                 )
                 confidence = (
@@ -2321,7 +2325,7 @@ def extract_caption_info(picture, document) -> Dict:
                     picture_page=pic_page,
                     # Ownership follows the opener's anchor, not the extent
                     # of panel text appended below it.
-                    distance=_caption_vertical_gap(pic_bbox, bbox),
+                    distance=_caption_vertical_gap(pic_bbox, bbox, same_page=page_distance == 0),
                     confidence=confidence,
                     fragments=parts,
                 )

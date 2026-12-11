@@ -128,3 +128,21 @@ class CaptionOwnershipTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_prose_in_adjacent_column_cannot_win_on_vertical_overlap():
+    # Totton p. 189 has one image with its own caption underneath, beside
+    # a prose column referencing a different plate at the image's mid-height.
+    image = picture(1, [65, 425, 228, 753])
+    caption = text(1, [65, 358, 224, 410], "Figure 121. A nectophore.")
+    side = text(1, [328, 455, 477, 463], "Plate XX. See the related figure.")
+    document = NS(pictures=[image], texts=[side, caption])
+    assert extract_caption_info(image, document)["figure_number"] == "121"
+
+
+def test_inside_labels_retain_edge_order_on_a_composite_plate():
+    image = picture(1, [100, 60, 480, 530])
+    mid = text(1, [340, 130, 390, 135], "Figure 57. Another drawing.")
+    edge = text(1, [150, 61, 195, 67], "Figure 55. A drawing.")
+    document = NS(pictures=[image], texts=[mid, edge])
+    assert extract_caption_info(image, document)["figure_number"] == "55"
