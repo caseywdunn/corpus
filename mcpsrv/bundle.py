@@ -173,11 +173,10 @@ def _per_paper_lexicon_outputs(hash_dir: Path) -> List[str]:
     root carries a ``category`` field — exactly what
     ``taxa.extract_lexicon_mentions`` stamps.
     """
-    static = set(PER_PAPER_FILES) | {"scan_detection.json", "docling_doc.json",
-                                     "pipeline_state.json"}
+    from pipeline.taxa import RESERVED_ARTIFACT_STEMS
     out: List[str] = []
     for child in hash_dir.glob("*.json"):
-        if child.name in static:
+        if child.stem in RESERVED_ARTIFACT_STEMS:
             continue
         try:
             with child.open(encoding="utf-8") as f:
@@ -481,6 +480,33 @@ def _to_corpus_relative(s: str, output_root: Path) -> Optional[str]:
         return p.name
 
 
+def _scrub_ocr_attempts(record: dict, output_root: Path) -> bool:
+    """Make retained OCR argv portable in the served copy (#361)."""
+    changed = False
+    for attempt in record.get("ocr_attempts") or []:
+        command = attempt.get("command") if isinstance(attempt, dict) else None
+        if not isinstance(command, list):
+            continue
+        for index, arg in enumerate(command):
+            if isinstance(arg, str):
+                relative = _to_corpus_relative(arg, output_root)
+                if relative is not None:
+                    command[index] = relative
+                    changed = True
+    return changed
+
+
+def _scrub_scan_detection(path: Path, output_root: Path) -> bool:
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return False
+    if isinstance(data, dict) and _scrub_ocr_attempts(data, output_root):
+        path.write_text(json.dumps(data, indent=2, ensure_ascii=False))
+        return True
+    return False
+
+
 def _scrub_summary(serve_path: Path, output_root: Path) -> bool:
     """Rewrite absolute-path fields in a copied summary.json.
 
@@ -502,6 +528,9 @@ def _scrub_summary(serve_path: Path, output_root: Path) -> bool:
             changed = True
     ps = data.get("processing_summary")
     if isinstance(ps, dict):
+        for failure in ps.get("stage_failures") or []:
+            if isinstance(failure, dict) and _scrub_ocr_attempts(failure, output_root):
+                changed = True
         op = ps.get("original_pdf")
         if isinstance(op, str) and Path(op).is_absolute():
             ps["original_pdf"] = Path(op).name
@@ -927,6 +956,8 @@ def _populate_bundle(output_dir, serve_dir, version, include_pdfs, dry_run, mode
             if not hash_dir.is_dir():
                 continue
             if _scrub_summary(hash_dir / "summary.json", output_dir):
+                n_scrubbed += 1
+            if _scrub_scan_detection(hash_dir / "scan_detection.json", output_dir):
                 n_scrubbed += 1
             if _scrub_figures(hash_dir / "figures.json", output_dir):
                 n_scrubbed += 1
