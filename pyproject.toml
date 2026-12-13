@@ -45,7 +45,7 @@ dependencies = [
     "anthropic==0.120.2",
     "docling==2.94.0",
     "ocrmypdf==17.8.1",
-    "pymupdf",
+    "pymupdf>=1.25.2",
     "langdetect==1.0.9",
     "pytesseract==0.3.13",
     "qwen-vl-utils==0.0.14",
