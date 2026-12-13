@@ -668,9 +668,12 @@ so nothing depends on the launcher staying alive. Under `salloc` you would hold
 an allocation to run a poller, and if that allocation expires during the ~15 min
 Grobid wait you get an orphaned Grobid with no cleanup job attached to it.
 
-It is also **not resumable**: if it dies partway, some jobs are submitted and
-some aren't, and re-running submits a second Grobid plus a duplicate chain.
-If that happens, `squeue --me`, cancel everything it created, and start over.
+If Slurm rejects a submission, the launcher names the failed stage, exits
+nonzero and requests cancellation of every job it submitted for that chain.
+If you pipe its output through `tee`, use `set -o pipefail` in the calling
+shell to preserve the launcher's exit status. After a hard interruption, or if
+cancellation itself fails, check the printed job IDs in `squeue --me` before
+relaunching.
 
 **Cancel any Grobid you started by hand.** `slurm/batch_pipeline.sh` submits its
 *own* Grobid unconditionally — there is no way to hand it an existing one. It

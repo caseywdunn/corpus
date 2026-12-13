@@ -2,8 +2,8 @@
 #SBATCH --job-name=corpus-pass3b
 #SBATCH --partition=gpu_h200
 #SBATCH --gpus=h200:1
-#SBATCH --cpus-per-task=8
-#SBATCH --mem-per-cpu=16G
+#SBATCH --cpus-per-task=6
+#SBATCH --mem-per-cpu=21G
 #SBATCH --time=24:00:00
 #SBATCH --output=logs/slurm-pass3b-%A_%a.out
 #SBATCH --error=logs/slurm-pass3b-%A_%a.err

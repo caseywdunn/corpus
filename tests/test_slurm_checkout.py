@@ -89,3 +89,44 @@ def test_preflight_rejects_commit_changed_since_submission(tmp_path, checkout_en
     )
     assert result.returncode != 0
     assert "Checkout changed since submission" in result.stderr
+
+
+@pytest.mark.parametrize("reject", [0, 1, 2, 3, 4, 5, 6, 7])
+def test_launcher_accounts_for_every_job_on_submission_failure(tmp_path, checkout_env, reject):
+    fake_bin = tmp_path / "commands"
+    fake_bin.mkdir()
+    commands = {
+        "curl": "exit 0",
+        "corpus": "exit 0",
+        "squeue": 'case "${*}" in *%T) echo RUNNING;; *) echo compute01;; esac',
+        "sbatch": """n=$(wc -l < "$SUBMITS")
+n=$((n+1))
+echo "$n" >> "$SUBMITS"
+if [ "$n" = "$REJECT" ]; then exit 1; fi
+echo "$n;cluster"
+""",
+        "scancel": 'echo "$@" > "$CANCELLED"',
+    }
+    for name, body in commands.items():
+        path = fake_bin / name
+        path.write_text("#!/bin/sh\n" + body + "\n")
+        path.chmod(0o755)
+    submitted = tmp_path / "submitted"
+    submitted.touch()
+    cancelled = tmp_path / "cancelled"
+    env = {**checkout_env, "PATH": str(fake_bin) + os.pathsep + checkout_env["PATH"],
+           "PYTHONPATH": os.environ.get("PYTHONPATH", ""), "NUM_BATCHES": "2",
+           "SUBMITS": str(submitted), "CANCELLED": str(cancelled), "REJECT": str(reject)}
+    result = subprocess.run(["bash", str(REPO / "slurm/batch_pipeline.sh")], env=env,
+                            text=True, capture_output=True)
+    if reject:
+        assert result.returncode != 0
+        assert "submission failed" in result.stderr
+        assert len(submitted.read_text().splitlines()) == reject
+        ids = cancelled.read_text().split() if cancelled.exists() else []
+        assert ids == [str(job) for job in range(1, reject)]
+    else:
+        assert result.returncode == 0, result.stderr
+        assert "Pipeline Submitted" in result.stdout
+        assert submitted.read_text().splitlines() == list("1234567")
+        assert not cancelled.exists()
