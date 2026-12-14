@@ -17,19 +17,8 @@ from typing import Any, Dict, List, Optional
 from bib.authority import normalize_for_key
 from mcp.types import CallToolResult, TextContent
 
+from pipeline.taxa import RESERVED_ARTIFACT_STEMS
 from ..app import _load_json, _need_index, _validate_collection, _validated_limit, error, mcp
-
-# Filenames at the per-paper root that are NOT lexicon outputs.
-# Mirrors the same list in CorpusIndex.load() so dossier readers
-# walking *.json files can distinguish lexicon outputs from the
-# fixed pipeline artifacts.
-_NON_LEXICON_PER_PAPER_FILES = frozenset({
-    "summary.json", "metadata.json", "references.json",
-    "taxa.json", "figures.json", "chunks.json",
-    "scan_detection.json", "docling_doc.json",
-    "intext_citations.json", "pipeline_state.json",
-})
-
 
 # Helper used by the get_taxon_mentions fallback path.
 _CHUNK_INDEX_RE_MCP = re.compile(r"chunk_(\d+)")
@@ -443,7 +432,7 @@ def get_taxon_dossier(
                 continue
             hash_dir = Path(p["hash_dir"])
             for child in hash_dir.glob("*.json"):
-                if child.name in _NON_LEXICON_PER_PAPER_FILES:
+                if child.stem in RESERVED_ARTIFACT_STEMS:
                     continue
                 payload = _load_json(child, default=None)
                 if not isinstance(payload, dict):

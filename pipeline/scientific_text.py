@@ -20,6 +20,17 @@ _OLD_GLYPHS = set("+-−±µμm0123456789⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻")
 _LIGATURES = str.maketrans({"ﬁ": "fi", "ﬂ": "fl", "ﬀ": "ff", "ﬃ": "ffi", "ﬄ": "ffl"})
 
 
+def pymupdf_capability_error():
+    """Check the raster API used on the scientific-text extraction path."""
+    try:
+        import fitz
+        if callable(getattr(fitz.Pixmap, "pil_image", None)):
+            return None
+    except (ImportError, AttributeError) as exc:
+        return f"PyMuPDF >=1.25.2 is required for extraction: {exc}"
+    return "PyMuPDF >=1.25.2 is required for extraction (missing Pixmap.pil_image)."
+
+
 def _compact(text):
     chars, indexes = [], []
     for i, char in enumerate(text):

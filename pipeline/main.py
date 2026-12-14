@@ -466,6 +466,12 @@ def main():
         audit_orphans(input_dir, output_dir)
         return
 
+    if not args.dry_run and not args.refresh_vision:
+        from .scientific_text import pymupdf_capability_error
+        pdf_error = pymupdf_capability_error()
+        if pdf_error:
+            parser.error(pdf_error)
+
     logger.info("Processing PDFs from: %s", input_dir)
     logger.info("Output directory: %s", output_dir)
 

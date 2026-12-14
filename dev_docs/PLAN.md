@@ -8,7 +8,7 @@ direction in [AGENTS.md](../AGENTS.md) continue to apply.
 
 ## v1.6 — skills and usage
 
-Development now includes the v1.5.1 build fixes and the v1.6 work through
+Development now includes the v1.5.2 build and serving fixes and the v1.6 work through
 `44977fe` on assemble-library, plugin scaffolding and configuration path
 expansion. Validate plugin installation as well as workflow output. **#297** (the
 plugin's accidental development MCP

@@ -183,3 +183,22 @@ def test_the_path_bearing_keys_are_not_exempt():
     for key in ("file_path", "filename", "files_created", "path",
                 "output_dir", "input_dir"):
         assert key not in _CONTENT_KEYS, key
+
+
+def test_packaging_scrubs_ocr_commands_only_in_served_artifacts(tmp_path):
+    from mcpsrv.bundle import package
+
+    argv = ["ocrmypdf", "--jobs", "2", "/tmp/test dir/input.pdf",
+            "/old/mount/documents/aaaaaaaaaaaa/.ocr-worker/prepared.pdf"]
+    receipt = {"ocr_attempts": [{"command": argv, "exit_code": 4}]}
+    build = _bundle(tmp_path, "build", scan_detection=receipt,
+                    summary={"processing_summary": {"stage_failures": [receipt]}})
+    bundle = tmp_path / "served"
+    package(build, bundle, version="test", include_pdfs=False, dry_run=False)
+    for root, expected in [(build, argv), (bundle, [*argv[:3], "input.pdf",
+                            "documents/aaaaaaaaaaaa/.ocr-worker/prepared.pdf"])]:
+        paper = root / "documents" / "aaaaaaaaaaaa"
+        summary = json.loads((paper / "summary.json").read_text())
+        for record in (json.loads((paper / "scan_detection.json").read_text()),
+                       summary["processing_summary"]["stage_failures"][0]):
+            assert record["ocr_attempts"] == [{"command": expected, "exit_code": 4}]
