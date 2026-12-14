@@ -24,6 +24,37 @@ CORPUS_BUILD_GIT_SHA="$(git -C "$REPO_DIR" rev-parse HEAD)"
 export CORPUS_BUILD_GIT_SHA
 corpus_check_checkout
 
+# Catch incompatible extraction environments before allocating the chain.
+python -c 'import sys; from pipeline.scientific_text import pymupdf_capability_error; sys.exit(pymupdf_capability_error())'
+
+submitted_jobs=()
+submit_job() {
+    local variable=$1 stage=$2 job_id
+    shift 2
+    if ! job_id=$(sbatch --parsable "$@"); then
+        echo "ERROR: $stage submission failed." >&2
+        return 1
+    fi
+    # --parsable may append the cluster name to the numeric ID.
+    job_id=${job_id%%;*}
+    if [[ ! $job_id =~ ^[0-9]+$ ]]; then
+        echo "ERROR: $stage submission returned an invalid job ID: $job_id" >&2
+        return 1
+    fi
+    printf -v "$variable" '%s' "$job_id"
+    submitted_jobs+=("$job_id")
+}
+
+cleanup_partial_chain() {
+    local rc=$?
+    if (( rc != 0 && ${#submitted_jobs[@]} )); then
+        echo "Incomplete chain. Cancelling jobs submitted by this launcher: ${submitted_jobs[*]}" >&2
+        scancel "${submitted_jobs[@]}" || echo "Check squeue for remaining jobs." >&2
+    fi
+    return "$rc"
+}
+trap cleanup_partial_chain EXIT
+
 mkdir -p "$REPO_DIR/logs"
 
 echo "=== Corpus Pipeline Launcher ==="
@@ -32,7 +63,7 @@ echo ""
 
 # ── Step 1: Start Grobid server ─────────────────────────────────────
 echo "Submitting Grobid server..."
-GROBID_JOB=$(sbatch --parsable "$SCRIPT_DIR/batch_grobid.sh")
+submit_job GROBID_JOB "Grobid" "$SCRIPT_DIR/batch_grobid.sh"
 echo "  Grobid job: $GROBID_JOB"
 
 # ── Step 2: Wait for Grobid to reach RUNNING state ──────────────────
@@ -57,14 +88,6 @@ echo ""
 
 if [ "$STATE" != "RUNNING" ]; then
     echo "ERROR: Grobid job $GROBID_JOB did not start within ${MAX_WAIT}s (state: $STATE)"
-    # Cancel it here rather than printing the command. This launcher is
-    # meant to be run hands-off, and is documented that way — so a
-    # cleanup step that only happens when someone is tailing the log is
-    # not cleanup. An abandoned Grobid holds its allocation for the full
-    # walltime; one was left queued on 2026-09-08 exactly this way.
-    echo "       Cancelling it so it cannot hold an allocation."
-    scancel "$GROBID_JOB" 2>/dev/null || \
-        echo "       WARNING: scancel failed — check squeue and cancel $GROBID_JOB by hand" >&2
     echo "       Raise the wait with GROBID_MAX_WAIT=<seconds> if the queue is simply busy;"
     echo "       check the estimate first with: sbatch --test-only slurm/batch_grobid.sh"
     exit 1
@@ -183,25 +206,25 @@ fi
 
 echo "Submitting Stage 1 ($NUM_BATCHES batch(es) of $BATCH_SIZE)..."
 if [ "$NUM_BATCHES" -gt 1 ]; then
-    STAGE1_JOB=$(GROBID_URL="$GROBID_URL" sbatch --parsable \
+    GROBID_URL="$GROBID_URL" submit_job STAGE1_JOB "Stage 1" \
         --array="0-$((NUM_BATCHES - 1))" \
         --export="ALL,BATCH_SIZE=$BATCH_SIZE" \
-        "$SCRIPT_DIR/batch_process_corpus.sh")
+        "$SCRIPT_DIR/batch_process_corpus.sh"
 else
-    STAGE1_JOB=$(GROBID_URL="$GROBID_URL" sbatch --parsable \
-        "$SCRIPT_DIR/batch_process_corpus.sh")
+    GROBID_URL="$GROBID_URL" submit_job STAGE1_JOB "Stage 1" \
+        "$SCRIPT_DIR/batch_process_corpus.sh"
 fi
 echo "  Stage 1 job: $STAGE1_JOB"
 
 # ── Step 5: Submit Grobid cleanup job (runs after Stage 1) ──────────
 # afterany: runs whether stage1 succeeds or fails, so Grobid is always
 # cleaned up. Uses a minimal allocation.
-CANCEL_JOB=$(sbatch --parsable \
+submit_job CANCEL_JOB "Grobid cleanup" \
     --dependency=afterany:"$STAGE1_JOB" \
     --partition=day --time=00:05:00 --cpus-per-task=1 --mem=1G \
     --job-name=grobid-cancel \
     --output="$REPO_DIR/logs/slurm-grobid-cancel-%j.out" \
-    --wrap="scancel $GROBID_JOB 2>/dev/null && echo 'Cancelled Grobid job $GROBID_JOB' || echo 'Grobid job $GROBID_JOB already finished'")
+    --wrap="scancel $GROBID_JOB 2>/dev/null && echo 'Cancelled Grobid job $GROBID_JOB' || echo 'Grobid job $GROBID_JOB already finished'"
 echo "  Grobid cancel job: $CANCEL_JOB (runs after Stage 1)"
 
 # ── Step 6: Submit Pass 3b and Embed (depend on Stage 1) ────────────
@@ -218,20 +241,20 @@ NUM_PASS3B_BATCHES="${NUM_PASS3B_BATCHES:-1}"
 PASS3B_BATCH_SIZE="${PASS3B_BATCH_SIZE:-256}"
 echo "Submitting Pass 3b (vision, GPU; $NUM_PASS3B_BATCHES batch(es) of $PASS3B_BATCH_SIZE)..."
 if [ "$NUM_PASS3B_BATCHES" -gt 1 ]; then
-    PASS3B_JOB=$(sbatch --parsable \
+    submit_job PASS3B_JOB "Pass 3b" \
         --dependency=afterok:"$STAGE1_JOB" \
         --array="0-$((NUM_PASS3B_BATCHES - 1))" \
         --export="ALL,BATCH_SIZE=$PASS3B_BATCH_SIZE" \
-        "$SCRIPT_DIR/batch_pass3b.sh")
+        "$SCRIPT_DIR/batch_pass3b.sh"
 else
-    PASS3B_JOB=$(sbatch --parsable \
+    submit_job PASS3B_JOB "Pass 3b" \
         --dependency=afterok:"$STAGE1_JOB" \
-        "$SCRIPT_DIR/batch_pass3b.sh")
+        "$SCRIPT_DIR/batch_pass3b.sh"
 fi
 echo "  Pass 3b job: $PASS3B_JOB"
 
 echo "Submitting Embed (GPU)..."
-EMBED_JOB=$(sbatch --parsable --dependency=afterok:"$STAGE1_JOB" "$SCRIPT_DIR/batch_embed.sh")
+submit_job EMBED_JOB "Embed" --dependency=afterok:"$STAGE1_JOB" "$SCRIPT_DIR/batch_embed.sh"
 echo "  Embed job: $EMBED_JOB"
 
 # Cross-paper finalize (#57): the four post-pipeline builds plus the
@@ -243,9 +266,9 @@ echo "  Embed job: $EMBED_JOB"
 # which mcpsrv/bundle.py copies into corpus_bundle/. The bundle could therefore
 # capture pre-vision ROIs and stale figure filenames.
 echo "Submitting Finalize (cross-paper tail)..."
-FINALIZE_JOB=$(sbatch --parsable \
+submit_job FINALIZE_JOB "Finalize" \
     --dependency=afterok:"$EMBED_JOB":"$PASS3B_JOB" \
-    "$SCRIPT_DIR/batch_finalize.sh")
+    "$SCRIPT_DIR/batch_finalize.sh"
 echo "  Finalize job: $FINALIZE_JOB"
 
 # ── Step 7: Chain watchdog ──────────────────────────────────────────
@@ -254,7 +277,7 @@ echo "  Finalize job: $FINALIZE_JOB"
 # Pass 3b, Embed and Finalize with no log, no mail and no queue entry.
 # afterany guarantees this job runs no matter how Stage 1 ends, so there
 # is always one place that says what happened.
-WATCHDOG_JOB=$(sbatch --parsable \
+submit_job WATCHDOG_JOB "Watchdog" \
     --dependency=afterany:"$STAGE1_JOB" \
     --partition=day --time=00:10:00 --cpus-per-task=1 --mem=2G \
     --job-name=chain-watchdog \
@@ -273,8 +296,10 @@ if sacct -j $STAGE1_JOB -n -o State%20 | grep -qvE 'COMPLETED|^[[:space:]]*\$'; 
     echo '*** Resume is implicit — resubmit with: bash slurm/batch_pipeline.sh'
 else
     echo 'Stage 1 fully COMPLETED; downstream chain is live.'
-fi")
+fi"
 echo "  Chain watchdog: $WATCHDOG_JOB (after Stage 1, always runs)"
+
+trap - EXIT
 
 # ── Summary ─────────────────────────────────────────────────────────
 echo ""

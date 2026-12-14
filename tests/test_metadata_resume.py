@@ -251,3 +251,16 @@ def test_ocr_failure_retries_one_paper_through_normal_batch_entry(corpus, monkey
     assert sorted(calls) == ["First2001.pdf", "First2001.pdf", "Second2002.pdf"]
     corpus.run()
     assert len(calls) == 3
+
+
+def test_incompatible_pymupdf_fails_before_any_paper_and_resumes(corpus, monkeypatch):
+    import fitz
+
+    with monkeypatch.context() as patch:
+        patch.delattr(fitz.Pixmap, "pil_image")
+        with pytest.raises(SystemExit) as exc:
+            corpus.run()
+        assert exc.value.code != 0
+        assert not corpus.hd().exists()
+    corpus.run()
+    assert (corpus.hd() / "chunks.json").is_file()

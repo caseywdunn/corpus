@@ -38,9 +38,11 @@ def _load_json(path: Path, default: Any = None) -> Any:
     — the index is lossy by design so a single broken per-paper file
     doesn't prevent the server from starting."""
     try:
-        if path.exists() and path.stat().st_size > 0:
-            with path.open(encoding="utf-8") as f:
-                return json.load(f)
+        with path.open(encoding="utf-8") as f:
+            content = f.read()
+            return json.loads(content) if content else default
+    except FileNotFoundError:
+        return default
     except Exception as e:
         logger.warning("Could not read %s: %s", path, e)
     return default

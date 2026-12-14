@@ -101,10 +101,11 @@ def marker_problem(hash_dir: Path, marker: dict, census: dict, *,
                    model: str | None = None, dim: int | None = None,
                    table_name: str = "document_chunks",
                    fingerprint: str | None = None,
-                   producer: dict | None = None) -> str | None:
+                   producer: dict | None = None,
+                   compatible_versions: tuple[str, ...] = ()) -> str | None:
     """Return a reason to rebuild, or None for verified current rows."""
     if (marker.get("marker_version") != MARKER_VERSION
-            or marker.get("pipeline_version") != __version__
+            or marker.get("pipeline_version") not in (__version__, *compatible_versions)
             or marker.get("status") != "completed"
             or marker.get("embedding_table") != table_name
             or marker.get("pdf_hash") != hash_dir.name):
@@ -164,9 +165,14 @@ def validate_embedding_index(output_dir: Path) -> tuple[str | None, int | None]:
     dim = table.schema.field("vector").type.list_size
     model = None
     producer = None
+    # v1.5.2 can re-distill a completed v1.5.1 build (#361). The two
+    # releases use identical embedding payloads, generations and schemas.
+    # Keep resume producer-strict and preserve every content/row check.
+    compatible = ("1.5.1",) if __version__ == "1.5.2" else ()
     for hash_dir in dirs:
         marker = read_marker(vdb / f"{hash_dir.name}_embedded.done")
-        problem = marker_problem(hash_dir, marker, census, model=model, dim=dim, producer=producer)
+        problem = marker_problem(hash_dir, marker, census, model=model, dim=dim,
+                                 producer=producer, compatible_versions=compatible)
         if problem:
             raise ValueError(f"Incomplete vector index: {hash_dir.name}: {problem}. "
                              "Run embedding before bundling.")

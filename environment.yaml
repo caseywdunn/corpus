@@ -46,7 +46,7 @@ dependencies:
   # creating the env — it installs pngquant where conda-forge has it.
   # Worth doing: without it ocrmypdf runs at --optimize 1, and a 45-page
   # Russian scan came out 90 MB instead of 35 MB. See INSTALL.md.
-  - pymupdf
+  - pymupdf>=1.25.2
   - pandoc    # md → pdf for write-up workflows initiated by Claude (#50)
   - tectonic  # self-contained LaTeX engine so pandoc's LaTeX→PDF path works out of the box (#50); no full TeX Live install
 

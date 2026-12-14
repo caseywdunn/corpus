@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.2] - 2026-12-13
+
+### Fixed
+
+- MCP startup reads paper headers concurrently and skips extracted text during
+  lexicon discovery. Existing bundles benefit without rebuilding (#356).
+- Extraction checks for PyMuPDF's required raster API before processing any
+  papers. All installation paths require PyMuPDF 1.25.2 or later (#359).
+- The Bouchet launcher reports the rejected submission, cancels jobs from
+  its incomplete chain and exits with an error. Pass 3b requests six CPUs for
+  one H200 (#360).
+- Bundle distillation removes machine-specific paths from retained OCR commands
+  in the served copy. Completed v1.5.1 embeddings can be verified and
+  re-bundled with `corpus run --only bundle` (#361).
+
 ## [1.5.1] - 2026-12-10
 
 ### Fixed

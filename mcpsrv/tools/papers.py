@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from pipeline.version import __version__
+from pipeline.taxa import RESERVED_ARTIFACT_STEMS
 from ..app import _load_json, _need_index, _validate_collection, error, mcp
 
 
@@ -238,13 +239,6 @@ def list_papers(
     return rows[offset: offset + int(limit)]
 
 
-_NON_LEXICON_FILES = {
-    "summary.json", "metadata.json", "references.json",
-    "taxa.json", "figures.json", "chunks.json",
-    "scan_detection.json", "docling_doc.json",
-    "intext_citations.json", "pipeline_state.json",
-}
-
 
 @mcp.tool()
 def get_papers(
@@ -291,7 +285,7 @@ def get_papers(
         lexicon_files = hash_dir.glob("*.json") if (
             selected is None or "top_lexicon_terms" in selected) else ()
         for child in lexicon_files:
-            if child.name in _NON_LEXICON_FILES:
+            if child.stem in RESERVED_ARTIFACT_STEMS:
                 continue
             payload = _load_json(child, default=None)
             if isinstance(payload, dict) and "category" in payload:

@@ -367,3 +367,20 @@ def test_custom_table_receipt_does_not_prove_default_table_complete(build, tmp_p
         "another_table", schema=build.model.to_arrow_schema())
     embed.embed_document(hd, custom, build.model, build.backend)
     assert build.problem(hd) is not None
+
+
+def test_bundle_reuses_verified_v151_rows_but_rejects_stale_inputs(build, monkeypatch):
+    from pipeline import embedding_state
+
+    monkeypatch.setattr(embedding_state, "__version__", "1.5.2")
+    hd = build.document()
+    build.run(hd)
+    path = build.root / "vector_db" / f"{hd.name}_embedded.done"
+    marker = read_marker(path)
+    marker["pipeline_version"] = "1.5.1"
+    write_json(path, marker)
+    assert build.problem(hd)  # Stage 2 resume still checks its producer version.
+    assert validate_embedding_index(build.root) == (build.backend.model_name, 2)
+    build.document(texts=("changed",))
+    with pytest.raises(ValueError, match="embedding inputs changed"):
+        validate_embedding_index(build.root)
