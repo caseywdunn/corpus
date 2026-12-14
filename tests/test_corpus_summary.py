@@ -273,3 +273,27 @@ def test_papers_without_year_skipped_from_year_aggregations():
         assert out["by_decade"] == [{"decade": 2010, "n_papers": 1}]
     finally:
         mcp_app.set_index(original)
+
+
+def test_startup_reads_custom_lexicons_and_skips_reserved_text(tmp_path, monkeypatch):
+    import json
+    from mcpsrv import indexes
+
+    names_read = []
+    load = indexes._load_json
+
+    def record_read(path, default=None):
+        names_read.append(path.name)
+        return load(path, default)
+
+    monkeypatch.setattr(indexes, "_load_json", record_read)
+    for name in ("b", "a"):
+        paper = tmp_path / "documents" / name
+        paper.mkdir(parents=True)
+        (paper / "text.json").write_text('{"text":"full extraction"}')
+        (paper / "methods.json").write_text(json.dumps({
+            "category": "methods", "terms": [{"canonical": "imaging", "mention_count": 2}]}))
+    index = indexes.CorpusIndex(tmp_path)
+    assert index.load() == 2
+    assert index.lexicon_to_papers["methods"]["imaging"] == ["a", "b"]
+    assert "text.json" not in names_read

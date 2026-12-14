@@ -53,7 +53,7 @@ anthropic==0.120.2  # pinned (#158)
 # strictly required by the MCP server alone)
 docling==2.94.0  # pinned (#98) — see the torch/transformers note above
 ocrmypdf==17.8.1  # pinned (#158)
-pymupdf
+pymupdf>=1.25.2
 langdetect==1.0.9  # pinned (#158)
 pytesseract==0.3.13  # pinned (#158)
 qwen-vl-utils==0.0.14  # pinned (#158)

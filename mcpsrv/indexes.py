@@ -17,13 +17,16 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import sqlite3
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from itertools import batched
 from pathlib import Path
 from typing import Dict, List, Optional
 
 from bib.authority import normalize_for_key
-from pipeline.taxa import TaxonomyDB
+from pipeline.taxa import RESERVED_ARTIFACT_STEMS, TaxonomyDB
 from pipeline.embeddings import (
     EmbeddingBackend,
     EmbeddingError,
@@ -70,6 +73,54 @@ def _scan_facts(hash_dir) -> dict:
         "languages": langs,
         "was_ocred": bool(scan.get("needs_ocr")),
     }
+
+
+def _read_paper(hash_dir: Path):
+    """Read one paper without mutating the shared indexes."""
+    summary = _load_json(hash_dir / "summary.json", default={}) or {}
+    metadata = _load_json(hash_dir / "metadata.json", default={}) or {}
+    taxa = _load_json(hash_dir / "taxa.json", default={"taxa": []}) or {}
+    figures = _load_json(hash_dir / "figures.json", default={"figures": []}) or {}
+    chunks = _load_json(hash_dir / "chunks.json", default={"chunks": []}) or {}
+
+    # Discover lexicon artifacts dynamically. Any *.json in the
+    # paper dir with a top-level ``category`` field is one (this is
+    # exactly what taxa.extract_lexicon_mentions stamps).
+    lexicons_for_paper: Dict[str, Dict] = {}
+    for child in hash_dir.glob("*.json"):
+        if child.stem in RESERVED_ARTIFACT_STEMS:
+            continue
+        payload = _load_json(child, default=None)
+        if isinstance(payload, dict) and "category" in payload:
+            lexicons_for_paper[payload["category"]] = payload
+
+    paper_hash = hash_dir.name
+    paper = {
+        "hash": paper_hash,
+        "hash_full": summary.get("pdf_hash_full"),
+        "relative_paths": summary.get("relative_paths", []) or [],
+        "title": metadata.get("title"),
+        "year": metadata.get("year"),
+        "year_source": metadata.get("year_source"),
+        "authors": metadata.get("authors", []) or [],
+        "doi": metadata.get("doi"),
+        "journal": metadata.get("journal"),
+        "abstract": metadata.get("abstract"),
+        "filename": metadata.get("filename"),
+        "hash_dir": str(hash_dir),
+        "n_chunks": chunks.get("total_chunks", len(chunks.get("chunks", []) or [])),
+        # Older builds may have stale totals after compound expansion
+        # (#332). The actual record array is the counting authority.
+        "n_figures": len(figures.get("figures") or []),
+        "n_taxa": taxa.get("unique_taxa", 0),
+        "n_lexicon_terms": {
+            cat: payload.get("unique_terms", 0)
+            for cat, payload in lexicons_for_paper.items()
+        },
+        **_scan_facts(hash_dir),
+    }
+
+    return paper, taxa, lexicons_for_paper
 
 
 class CorpusIndex:
@@ -365,105 +416,15 @@ class CorpusIndex:
             )
 
         count = 0
-        # Files at the per-paper root that aren't lexicon outputs. Anything
-        # else with a top-level ``category`` field is treated as one.
-        non_lexicon_files = {
-            "summary.json", "metadata.json", "references.json",
-            "taxa.json", "figures.json", "chunks.json",
-            "scan_detection.json", "docling_doc.json",
-            "intext_citations.json", "pipeline_state.json",
-        }
-        for hash_dir in sorted(self.documents_dir.iterdir()):
-            if not hash_dir.is_dir():
-                continue
-            summary = _load_json(hash_dir / "summary.json", default={}) or {}
-            metadata = _load_json(hash_dir / "metadata.json", default={}) or {}
-            taxa = _load_json(hash_dir / "taxa.json", default={"taxa": []}) or {}
-            figures = _load_json(hash_dir / "figures.json", default={"figures": []}) or {}
-            chunks = _load_json(hash_dir / "chunks.json", default={"chunks": []}) or {}
-
-            # Discover lexicon artifacts dynamically. Any *.json in the
-            # paper dir with a top-level ``category`` field is one (this is
-            # exactly what taxa.extract_lexicon_mentions stamps).
-            lexicons_for_paper: Dict[str, Dict] = {}
-            for child in hash_dir.glob("*.json"):
-                if child.name in non_lexicon_files:
-                    continue
-                payload = _load_json(child, default=None)
-                if isinstance(payload, dict) and "category" in payload:
-                    lexicons_for_paper[payload["category"]] = payload
-
-            paper_hash = hash_dir.name
-            self.papers[paper_hash] = {
-                "hash": paper_hash,
-                "hash_full": summary.get("pdf_hash_full"),
-                "relative_paths": summary.get("relative_paths", []) or [],
-                "title": metadata.get("title"),
-                "year": metadata.get("year"),
-                "year_source": metadata.get("year_source"),
-                "authors": metadata.get("authors", []) or [],
-                "doi": metadata.get("doi"),
-                "journal": metadata.get("journal"),
-                "abstract": metadata.get("abstract"),
-                "filename": metadata.get("filename"),
-                "hash_dir": str(hash_dir),
-                "n_chunks": chunks.get("total_chunks", len(chunks.get("chunks", []) or [])),
-                # Older builds may have stale totals after compound expansion
-                # (#332). The actual record array is the counting authority.
-                "n_figures": len(figures.get("figures") or []),
-                "n_taxa": taxa.get("unique_taxa", 0),
-                "n_lexicon_terms": {
-                    cat: payload.get("unique_terms", 0)
-                    for cat, payload in lexicons_for_paper.items()
-                },
-                **_scan_facts(hash_dir),
-            }
-
-            for t in taxa.get("taxa", []) or []:
-                aid = t.get("accepted_taxon_id")
-                if not aid:
-                    continue
-                self.taxon_to_papers[aid].append(paper_hash)
-                self.taxon_mention_counts[aid][paper_hash] = t.get("mention_count", 0)
-                self.taxon_display.setdefault(aid, {
-                    "accepted_taxon_id": aid,
-                    "accepted_name": t.get("accepted_name"),
-                    "authority": t.get("authority"),
-                    "rank": t.get("rank"),
-                })
-
-            for category, payload in lexicons_for_paper.items():
-                for term in payload.get("terms", []) or []:
-                    canonical = term.get("canonical")
-                    if not canonical:
-                        continue
-                    self.lexicon_to_papers[category][canonical].append(paper_hash)
-                    self.lexicon_mention_counts[category][canonical][paper_hash] = (
-                        term.get("mention_count", 0)
-                    )
-                    # A canonical is always a surface form of itself.
-                    low = canonical.lower()
-                    self.lexicon_surface_to_canonical[category][low] = canonical
-                    self.lexicon_canonical_surfaces[category][canonical].add(low)
-                # #143 — harvest every surface form extraction actually
-                # matched, so retrieval can expand a query to its siblings.
-                for mention in payload.get("mentions", []) or []:
-                    canonical = mention.get("canonical")
-                    surface = (mention.get("matched_text") or "").strip().lower()
-                    if not canonical or not surface:
-                        continue
-                    self.lexicon_surface_to_canonical[category][surface] = canonical
-                    self.lexicon_canonical_surfaces[category][canonical].add(surface)
-
-            for author in metadata.get("authors", []) or []:
-                # #122 — key the Grobid-metadata author index with the
-                # same diacritic-folding normalizer get_papers_by_author
-                # queries with, so "Müller" and "Muller" resolve alike.
-                surname = normalize_for_key(author.get("surname") or "")
-                if surname:
-                    self.author_to_papers[surname].append(paper_hash)
-
-            count += 1
+        # Bound both concurrent filesystem reads and queued results. Apply
+        # them in hash order to preserve tie-breaking and reverse-index order.
+        with os.scandir(self.documents_dir) as entries:
+            directories = sorted(Path(entry.path) for entry in entries if entry.is_dir())
+        with ThreadPoolExecutor(max_workers=8) as readers:
+            for group in batched(directories, 16):
+                for paper, taxa, lexicons_for_paper in readers.map(_read_paper, group):
+                    self._index_paper(paper, taxa, lexicons_for_paper)
+                    count += 1
 
         n_lexicon_terms = sum(len(by_term) for by_term in self.lexicon_to_papers.values())
         logger.info(
@@ -474,6 +435,55 @@ class CorpusIndex:
             len(self.author_to_papers),
         )
         return count
+
+    def _index_paper(self, paper, taxa, lexicons_for_paper):
+        paper_hash = paper["hash"]
+        self.papers[paper_hash] = paper
+        for t in taxa.get("taxa", []) or []:
+            aid = t.get("accepted_taxon_id")
+            if not aid:
+                continue
+            self.taxon_to_papers[aid].append(paper_hash)
+            self.taxon_mention_counts[aid][paper_hash] = t.get("mention_count", 0)
+            self.taxon_display.setdefault(aid, {
+                "accepted_taxon_id": aid,
+                "accepted_name": t.get("accepted_name"),
+                "authority": t.get("authority"),
+                "rank": t.get("rank"),
+            })
+
+        for category, payload in lexicons_for_paper.items():
+            for term in payload.get("terms", []) or []:
+                canonical = term.get("canonical")
+                if not canonical:
+                    continue
+                self.lexicon_to_papers[category][canonical].append(paper_hash)
+                self.lexicon_mention_counts[category][canonical][paper_hash] = (
+                    term.get("mention_count", 0)
+                )
+                # A canonical is always a surface form of itself.
+                low = canonical.lower()
+                self.lexicon_surface_to_canonical[category][low] = canonical
+                self.lexicon_canonical_surfaces[category][canonical].add(low)
+            # #143 — harvest every surface form extraction actually
+            # matched, so retrieval can expand a query to its siblings.
+            for mention in payload.get("mentions", []) or []:
+                canonical = mention.get("canonical")
+                surface = (mention.get("matched_text") or "").strip().lower()
+                if not canonical or not surface:
+                    continue
+                self.lexicon_surface_to_canonical[category][surface] = canonical
+                self.lexicon_canonical_surfaces[category][canonical].add(surface)
+
+        for author in paper["authors"]:
+            # #122 — key the Grobid-metadata author index with the
+            # same diacritic-folding normalizer get_papers_by_author
+            # queries with, so "Müller" and "Muller" resolve alike.
+            surname = normalize_for_key(author.get("surname") or "")
+            if surname:
+                self.author_to_papers[surname].append(paper_hash)
+
+
 
 
 # ---------------------------------------------------------------------------

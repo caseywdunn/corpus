@@ -189,6 +189,11 @@ def _run_preconditions(
     """
     failures: List[str] = []
 
+    from .scientific_text import pymupdf_capability_error
+    pdf_error = pymupdf_capability_error()
+    if pdf_error:
+        failures.append(pdf_error)
+
     # 1. input_pdfs reachable + non-empty
     if cfg.input_pdfs is None:
         failures.append(
@@ -1212,6 +1217,12 @@ def _cmd_check(args: argparse.Namespace) -> int:
             loc = ".".join(str(x) for x in err["loc"])
             print(f"  {loc}: {err['msg']}", file=sys.stderr)
         return EXIT_CONFIG_ERROR
+
+    from .scientific_text import pymupdf_capability_error
+    pdf_error = pymupdf_capability_error()
+    if pdf_error:
+        failures.append(pdf_error)
+        pstatus(pdf_error, status="fail")
 
     # 2. GPU availability
     gpu = _detect_accelerator()
